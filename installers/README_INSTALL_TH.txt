@@ -1,0 +1,27 @@
+DaviFilm - วิธีติดตั้ง (แบบง่าย)
+================================
+
+ปิด DaVinci Resolve ก่อนติดตั้งทุกครั้ง
+
+WINDOWS
+  1. แตกไฟล์ zip ก่อน (คลิกขวาที่ไฟล์ zip -> Extract All)
+  2. ดับเบิลคลิก  Install_DaviFilm_Windows.bat
+  3. ถ้า Windows ถามสิทธิ์ Administrator กด Yes
+     ถ้าขึ้นหน้าจอสีฟ้า "Windows protected your PC" กด More info -> Run anyway
+  4. ขึ้นคำว่า DONE = เสร็จ
+
+MAC
+  1. ดับเบิลคลิก  DaviFilm-Mac-Installer.pkg  แล้วกด Continue / Install ไปเรื่อย ๆ
+  2. ถ้า Mac ขึ้นว่าเปิดไม่ได้เพราะไม่ทราบผู้พัฒนา:
+     ไปที่ System Settings -> Privacy & Security -> เลื่อนลงล่าง -> กด "Open Anyway"
+     แล้วดับเบิลคลิกไฟล์ .pkg อีกครั้ง
+
+LINUX
+  เปิด Terminal ในโฟลเดอร์นี้แล้วพิมพ์:  bash install_linux.sh
+
+หลังติดตั้ง
+  เปิด DaVinci Resolve -> หน้า Color -> กด Effects (มุมขวาบน) -> หมวด "DaviFilm"
+  ลาก "DaviFilm RapidGrade" ใส่ node แล้วเลือก Camera Log ให้ตรงกล้อง
+
+ตัวติดตั้งจะลงให้ครบ: ปลั๊กอิน OFX + DCTL + LUT
+คู่มือเพิ่มเติม: โฟลเดอร์ docs และ PowerGrade

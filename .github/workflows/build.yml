@@ -51,10 +51,24 @@ jobs:
           cmake --build build --config Release
           codesign --force --deep --sign - build/bundle/DaviFilm.ofx.bundle
           lipo -info build/bundle/DaviFilm.ofx.bundle/Contents/MacOS/DaviFilm.ofx
+      - name: Build macOS installer (.pkg)
+        run: |
+          tools/make_luts.sh
+          installers/build_macos_pkg.sh build/bundle/DaviFilm.ofx.bundle dctl/DaviFilm luts DaviFilm-Mac-Installer.pkg
+      - name: Test the installer
+        run: |
+          sudo installer -pkg DaviFilm-Mac-Installer.pkg -target /
+          test -f /Library/OFX/Plugins/DaviFilm.ofx.bundle/Contents/MacOS/DaviFilm.ofx
+          test -f "/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT/DaviFilm/DaviFilm_Core.h"
+          ls "/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT/DaviFilm/LUTs"
       - uses: actions/upload-artifact@v4
         with:
           name: ofx-macos
           path: build/bundle/DaviFilm.ofx.bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-pkg
+          path: DaviFilm-Mac-Installer.pkg
 
   windows:
     name: Windows build
@@ -66,6 +80,16 @@ jobs:
           cmake -S ofx -B build -G "Visual Studio 17 2022" -A x64
           cmake --build build --config Release
           dir build\bundle\DaviFilm.ofx.bundle\Contents\Win64
+      - name: Test the Windows installer
+        shell: cmd
+        run: |
+          mkdir pkgtest\OFX
+          xcopy build\bundle\DaviFilm.ofx.bundle pkgtest\OFX\DaviFilm.ofx.bundle\ /E /I /Y /Q
+          xcopy dctl\DaviFilm pkgtest\DCTL_DaviFilm\ /E /I /Y /Q
+          copy installers\Install_DaviFilm_Windows.bat pkgtest\
+          call pkgtest\Install_DaviFilm_Windows.bat /silent || exit /b 1
+          dir "%CommonProgramFiles%\OFX\Plugins\DaviFilm.ofx.bundle\Contents\Win64\DaviFilm.ofx" || exit /b 1
+          dir "%ProgramData%\Blackmagic Design\DaVinci Resolve\Support\LUT\DaviFilm\DaviFilm_Core.h" || exit /b 1
       - uses: actions/upload-artifact@v4
         with:
           name: ofx-windows
@@ -93,12 +117,15 @@ jobs:
           cp -r powergrade $P/PowerGrade
           cp -r docs $P/docs
           cp README.md $P/
-          find $P -maxdepth 4 | head -50
+          cp installers/Install_DaviFilm_Windows.bat installers/install_linux.sh installers/README_INSTALL_TH.txt $P/
+          cp artifacts/mac-pkg/DaviFilm-Mac-Installer.pkg $P/
+          find $P -maxdepth 3 | head -60
           zip -qr DaviFilm.zip $P
+      # uploaded as a folder -> GitHub zips it once (no zip inside a zip)
       - uses: actions/upload-artifact@v4
         with:
           name: DaviFilm-package
-          path: DaviFilm.zip
+          path: DaviFilm
       - name: GitHub release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2

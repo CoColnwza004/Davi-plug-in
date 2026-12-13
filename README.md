@@ -81,9 +81,21 @@ Clean Neutral · DV-250D Daylight · DV-500T Tungsten Cine · DV-400 Portrait ·
 
 ### ดาวน์โหลด
 ไปที่แท็บ **Actions** ของ repo นี้ → เลือก run ล่าสุดของ *Build DaviFilm* → ดาวน์โหลด artifact **DaviFilm-package**
-(หรือหน้า **Releases** ถ้ามีการ tag เวอร์ชัน) ข้างในจะมี `OFX/`, `DCTL_DaviFilm/`, `LUTs/`, `PowerGrade/`, `docs/`
+(หรือหน้า **Releases** ถ้ามีการ tag เวอร์ชัน) ข้างในจะมีตัวติดตั้ง `DaviFilm-Mac-Installer.pkg`, `Install_DaviFilm_Windows.bat`,
+`install_linux.sh` และโฟลเดอร์ `OFX/`, `DCTL_DaviFilm/`, `LUTs/`, `PowerGrade/`, `docs/`
 
-### A. OFX Plug-in (แนะนำ — ใช้ได้ทั้ง Resolve Free และ Studio)
+### ⭐ แบบง่ายที่สุด — ตัวติดตั้งดับเบิลคลิก (ลง OFX + DCTL + LUT ให้ครบ)
+ปิด DaVinci Resolve ก่อน แล้ว:
+
+| ระบบ | ทำอะไร |
+|---|---|
+| **macOS** | ดับเบิลคลิก **`DaviFilm-Mac-Installer.pkg`** → Continue → Install (ใส่รหัสผ่านเครื่อง) — ถ้าขึ้นว่า "ไม่ทราบผู้พัฒนา" ไปที่ System Settings → Privacy & Security → **Open Anyway** แล้วเปิดไฟล์อีกครั้ง |
+| **Windows** | แตก zip ก่อน (คลิกขวา → Extract All) → ดับเบิลคลิก **`Install_DaviFilm_Windows.bat`** → กด Yes ตอนถามสิทธิ์ Admin (ถ้าขึ้น "Windows protected your PC" กด More info → Run anyway) |
+| **Linux** | `bash install_linux.sh` |
+
+เสร็จแล้วเปิด Resolve → หน้า Color → Effects → หมวด **DaviFilm**
+
+### A. OFX Plug-in แบบคัดลอกเอง (ใช้ได้ทั้ง Resolve Free และ Studio)
 ปิด Resolve แล้วคัดลอกโฟลเดอร์ `DaviFilm.ofx.bundle` ทั้งโฟลเดอร์ไปที่:
 
 | OS | ตำแหน่ง |
@@ -164,6 +176,7 @@ and packages `DaviFilm.zip`.
 dctl/DaviFilm/       DCTL nodes + DaviFilm_Core.h (the colour engine)
 ofx/                 OFX plug-in (CMake), src/dctl_compat.h makes DCTL code compile as C++
 tools/               gen_ofx_nodes.py (DCTL -> OFX), make_luts.cpp, draw_node_tree.py
+installers/          double-click installers (Windows .bat, macOS .pkg builder, Linux .sh)
 tests/               DCTL harness, OFX test host, run_tests.py, preview renderer
 powergrade/          PowerGrade build guide + node diagram
 docs/                parameter reference, tool guide, preview images
