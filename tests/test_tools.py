@@ -56,7 +56,7 @@ def ofx(pid, src, frame=0, **kw):
     r = subprocess.run([HOST, "render", pid, src, out, str(frame)] + [f"{k}={v}" for k, v in kw.items()],
                        capture_output=True, text=True)
     if r.returncode:
-        raise RuntimeError(f"{pid} {kw}: {r.stderr.strip()}")
+        raise RuntimeError(f"{pid} {kw}: exit {r.returncode} {r.stderr.strip()}")
     img = ti.read_pfm(out).astype(np.float64)
     _cache[key] = img
     return img
@@ -404,6 +404,22 @@ hd = ti.read_pfm(dctl("DaviFilm_Halation.dctl", dctl("01_DaviFilm_Input.dctl", D
 check(np.abs(hal - hd).mean() < 2e-3, "Halation node == its DCTL")
 gr = ofx("com.davifilm.DaviFilm_Grain", FLAT_DI)
 check(0.85 < gr[20:-20, 20:220].std() / ti.read_pfm(dctl("DaviFilm_Grain.dctl", FLAT_DI))[20:-20, 20:220].std() < 1.15, "Grain node: same grain strength as its DCTL")
+
+# footage with NaN / Inf / absurd values (RAW, other effects, full-res media) must never crash
+bad = np.random.default_rng(2).uniform(0.05, 0.9, (90, 160, 3)).astype(np.float32)
+bad[5:15, :, 0] = np.nan; bad[20:30, :, 1] = np.inf; bad[35:45, :, 2] = -np.inf
+bad[50:60] = 1e30; bad[65:75] = -1e30; bad[:, 100:110] = np.nan
+pb = save("nan_inf", bad)
+for pid in ids:
+    views = range(19) if pid == AIO else [0]
+    ok, why = True, ""
+    for view in views:
+        try:
+            o = ofx(pid, pb, **({"view": view, "bloomAmount": 0.5} if pid == AIO else {}))
+            if not np.isfinite(o).all(): ok, why = False, f"view {view}: non-finite output"
+        except RuntimeError as ex:
+            ok, why = False, str(ex)
+    check(ok, f"{pid.split('.')[-1]}: NaN / Inf / huge input -> no crash, finite output" + ("" if ok else f"  ({why})"))
 
 # =============================================================================
 if not QUICK:

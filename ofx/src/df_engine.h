@@ -94,7 +94,7 @@ public:
         t_[kN + 1] = t_[kN];
     }
     float enc(float o) const {
-        o = o < 0.0f ? 0.0f : (o > 1.0f ? 1.0f : o);
+        o = o > 0.0f ? (o < 1.0f ? o : 1.0f) : 0.0f;          // NaN -> 0
         float u = std::sqrt(std::sqrt(o)) * (float)kN;
         int i = (int)u;
         float f = u - (float)i;
@@ -188,7 +188,7 @@ public:
     }
     float operator()(float stops) const {
         float u = (stops - kLo) * ((float)kN / (kHi - kLo));
-        u = u < 0.0f ? 0.0f : (u > (float)kN ? (float)kN : u);
+        u = u > 0.0f ? (u < (float)kN ? u : (float)kN) : 0.0f;  // NaN -> 0
         int i = (int)u;
         return t_[i] + (t_[i + 1] - t_[i]) * (u - (float)i);
     }

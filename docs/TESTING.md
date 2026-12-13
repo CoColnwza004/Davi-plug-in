@@ -1,4 +1,4 @@
-# การทดสอบ DaviFilm (v1.1)
+# การทดสอบ DaviFilm (v1.1.1)
 
 ทุก tool ถูกทดสอบโดยการ **render ภาพจริงผ่าน OFX host** (ตัวโหลด plug-in แบบเดียวกับที่โปรแกรมตัดต่อใช้)
 แล้ววัดค่าพิกเซลที่ออกมา ไม่ใช่แค่เช็กว่าโหลดผ่าน
@@ -29,9 +29,20 @@ CI (GitHub Actions) รันชุดนี้ทุกครั้งที่
 | **E  ความทนทาน** | ทุก parameter ที่ค่า min และ max, ทุกตัวเลือกในเมนู (All-in-One 257 แบบ, RapidGrade 74, FilmLook 59 ฯลฯ) ต้องไม่มี NaN/Inf; ภาพขนาดแปลก 1×1, 7×3, 333×77, 2×600 ทุก View |
 | **F  ความเร็ว** | วัดเวลา render HD และ 4K |
 
-ผลล่าสุด: **153 ผ่าน, 0 ไม่ผ่าน** และ `run_tests.py`: **ALL PASSED**
+| **NaN / Inf** | ภาพที่มีค่า NaN, Inf, ±1e30 (เจอได้ใน RAW / full resolution / ค่าจาก node อื่น) ผ่านทุก plug-in ทุก View ต้องไม่ crash และผลต้องไม่มี NaN |
+| **Thread pool** (`tests/pool_stress.cpp`) | 8 thread เรียก render พร้อมกัน (แบบที่ Resolve render หลายเฟรมพร้อมกัน) งานเล็ก ๆ 160,000 รอบ + ทดสอบด้วย AddressSanitizer |
+
+ผลล่าสุด: **166 ผ่าน, 0 ไม่ผ่าน**, `run_tests.py`: **ALL PASSED**, pool stress: ผ่าน
+นอกจากนี้ได้รันชุดทดสอบด้วย ThreadSanitizer, AddressSanitizer และ UndefinedBehaviorSanitizer ด้วย
 
 ## Bug ที่เจอจากการทดสอบและแก้แล้ว
+
+- **Crash ใน Resolve (Mac) ตอนเปิด full resolution** มี 2 สาเหตุ แก้ทั้งคู่แล้ว (v1.1.1)
+  1. Thread pool: worker เช็กว่ามีงาน แล้วไปหยิบงานซ้ำอีกครั้ง ช่วงเสี้ยววินาทีนั้นงานอาจหมดไปแล้ว ทำให้ได้ null และ crash
+     เกิดบ่อยขึ้นเมื่อ CPU มีหลาย core และภาพใหญ่ เทสต์ pool stress ทำให้ตัวเก่า crash ได้ทุกครั้ง ส่วนตัวใหม่ผ่าน
+  2. ภาพที่มี NaN / Inf ทำให้ index ของตาราง grain / encoder ผิด จึง crash ตอนนี้ค่าเสียจะถูกกรองตั้งแต่ตอนอ่านภาพ
+     และผลลัพธ์รับประกันว่าไม่มี NaN
+  - error ภายใน worker thread จะถูกส่งกลับไปให้ Resolve แทนการปิดโปรแกรมทั้งตัว
 
 - **False Color Stops** อ่านค่าเพี้ยน ~1 stop ในส่วนมืดมาก (เพราะ DaVinci Intermediate ไม่ใช่ log ล้วนในส่วนมืด) → คำนวณ stop จากค่า linear จริง
 - **Halation threshold**: ตั้ง threshold สูงขึ้นแต่ไฟที่สว่างมาก ๆ กลับ glow มากขึ้น → แก้เพดานพลังงานให้คงที่

@@ -20,5 +20,5 @@ exit 0
 PRE
 chmod +x "$SCRIPTS/preinstall"
 pkgbuild --root "$ROOT" --scripts "$SCRIPTS" --identifier com.davifilm.installer \
-         --version "${DAVIFILM_VERSION:-1.0.0}" --install-location / "$OUT"
+         --version "${DAVIFILM_VERSION:-1.1.1}" --install-location / "$OUT"
 echo "built $OUT"

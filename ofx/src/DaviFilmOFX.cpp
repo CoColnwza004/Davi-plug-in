@@ -276,9 +276,14 @@ bool DFFrameIO::open(OFX::Clip* srcClip, OFX::Clip* dstClip, const OFX::RenderAr
     return width > 0 && height > 0;
 }
 
+// footage can hold NaN / Inf / absurd values (RAW debayer, other effects, full
+// resolution media): they would poison the blur and the lookup tables
+static inline float dfSane(float v) { return v > -1.0e4f ? (v < 1.0e4f ? v : 1.0e4f) : (v == v ? -1.0e4f : 0.0f); }
+static inline float dfSaneOut(float v) { return v == v ? (v > -65504.0f ? (v < 65504.0f ? v : 65504.0f) : -65504.0f) : 0.0f; }
+
 void DFFrameIO::readRow(int yTop, float3* row) const {
     const float* p = (const float*)src->getPixelAddress(b.x1, b.y2 - 1 - yTop);
-    for (int x = 0; x < width; x++) row[x] = make_float3(p[x * sc], p[x * sc + 1], p[x * sc + 2]);
+    for (int x = 0; x < width; x++) row[x] = make_float3(dfSane(p[x * sc]), dfSane(p[x * sc + 1]), dfSane(p[x * sc + 2]));
 }
 
 void DFFrameIO::writeRow(int yTop, const float3* row) const {
@@ -288,7 +293,7 @@ void DFFrameIO::writeRow(int yTop, const float3* row) const {
     const float* s = (const float*)src->getPixelAddress(wx1, y);
     const float3* o = row + (wx1 - b.x1);
     for (int x = 0; x < wx2 - wx1; x++) {
-        d[x * dc] = o[x].x; d[x * dc + 1] = o[x].y; d[x * dc + 2] = o[x].z;
+        d[x * dc] = dfSaneOut(o[x].x); d[x * dc + 1] = dfSaneOut(o[x].y); d[x * dc + 2] = dfSaneOut(o[x].z);
         if (dc == 4) d[x * dc + 3] = (sc == 4) ? s[x * sc + 3] : 1.0f;
     }
 }

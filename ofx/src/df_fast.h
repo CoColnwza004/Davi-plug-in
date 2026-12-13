@@ -20,6 +20,7 @@
 #include <condition_variable>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -55,6 +56,8 @@ public:
         std::unique_lock<std::mutex> lk(m_);
         doneCv_.wait(lk, [&] { return job.active == 0 && job.next.load() >= job.n; });
         jobs_.erase(std::find(jobs_.begin(), jobs_.end(), &job));
+        lk.unlock();
+        if (job.error) std::rethrow_exception(job.error);
     }
 
     // stop the workers (OFX unload action).  The pool restarts by itself if needed.
@@ -90,6 +93,8 @@ private:
         std::atomic<int> next{0};
         int active = 0;                          // guarded by m_
         std::function<void(int)> fn;
+        std::mutex errM;
+        std::exception_ptr error;
     };
 
     DFThreadPool() = default;
@@ -110,16 +115,24 @@ private:
             int s = job.next.fetch_add(job.grain);
             if (s >= job.n) break;
             int e = std::min(job.n, s + job.grain);
-            for (int i = s; i < e; i++) job.fn(i);
+            try {
+                for (int i = s; i < e; i++) job.fn(i);
+            } catch (...) {                      // never let an exception kill the host:
+                std::lock_guard<std::mutex> lk(job.errM);   // hand it to the caller
+                if (!job.error) job.error = std::current_exception();
+                job.next.store(job.n);           // stop handing out more work
+            }
         }
     }
 
     void loop() {
         std::unique_lock<std::mutex> lk(m_);
         for (;;) {
-            cv_.wait(lk, [&] { return quit_ || pending() != nullptr; });
+            // take the job found by the wait itself: 'next' moves without the lock,
+            // so asking pending() a second time can already give nullptr
+            Job* job = nullptr;
+            cv_.wait(lk, [&] { return quit_ || (job = pending()) != nullptr; });
             if (quit_) return;
-            Job* job = pending();
             job->active++;
             lk.unlock();
             work(*job);

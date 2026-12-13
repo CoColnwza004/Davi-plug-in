@@ -24,6 +24,10 @@ jobs:
           cmake --build build
       - name: Build OFX test host
         run: tests/ofxhost/build_host.sh build/_deps/openfx-src build/testhost
+      - name: Thread pool stress test (many frames rendering at once)
+        run: |
+          g++ -std=c++14 -O2 -pthread -Iofx/src -Idctl/DaviFilm tests/pool_stress.cpp -o build/pool_stress && build/pool_stress
+          g++ -std=c++14 -O1 -g -fsanitize=address,undefined -pthread -Iofx/src -Idctl/DaviFilm tests/pool_stress.cpp -o build/pool_stress_asan && build/pool_stress_asan
       - name: Tests (DCTL harness + OFX vs DCTL)
         env:
           OFX_TEST_HOST: ${{ github.workspace }}/build/testhost/ofxtesthost
@@ -62,6 +66,7 @@ jobs:
           OFX_PLUGIN_PATH: ${{ github.workspace }}/build/bundle
         run: |
           python3 -m pip install --quiet --break-system-packages numpy pillow || python3 -m pip install --quiet numpy pillow
+          clang++ -std=c++14 -O2 -pthread -Iofx/src -Idctl/DaviFilm tests/pool_stress.cpp -o build/pool_stress && build/pool_stress
           CXX=clang++ tests/ofxhost/build_host.sh build/_deps/openfx-src build/testhost
           python3 tests/test_tools.py
       - name: Build macOS installer (.pkg)
