@@ -5,16 +5,22 @@
 
 ```
 Input (กล้อง Log) → White Balance → Contrast → RGB Mixer → Color Separation → Tone
-      → Film Stock → Halation → Bloom → Grain → Output (สีปกติ) → View / Inspector
+      → ฟิล์มเนกาทีฟ + การล้าง → Halation → Bloom → Grain → Print (ฟิล์มพิมพ์ / สแกน) → จอ → View / Inspector
 ```
+
+> **ใหม่ใน v1.2:** ฟิล์มจริงแยกตามยี่ห้อ 42 ตัว (Kodak, Fujifilm, CineStill, Lomography, Ilford, Harman) + 10 ตัวเดิมของ DaviFilm,
+> การล้างฟิล์ม (push / pull / bleach bypass / cross ...), ฟิล์มพิมพ์ 11 แบบ พร้อม printer lights, เกรนตามขนาดฟิล์ม
+> (Super 8 / 16mm / Super 16 / 35mm / 65mm / IMAX), **Look Preset** 32 แบบ และ **Node Role** สำหรับ PowerGrade
+> รายชื่อฟิล์มและพรีเซ็ตทั้งหมดดูที่ [FILM_STOCKS.md](FILM_STOCKS.md)
 
 ## วิธีใช้
 1. **Project Settings → Color Management** ตั้ง Color science เป็น **DaVinci YRGB** และ Timeline color space เป็น **Rec.709 Gamma 2.4**
    (คลิปต้องไม่ถูกแปลงสีมาก่อน คือ Input Color Space = ค่าตามกล้อง / ไม่มี CST)
 2. หน้า **Color** → **Effects** → หมวด **DaviFilm** → ลาก **DaviFilm All-in-One** ใส่โหนด
 3. ในกลุ่ม **1. Input** เลือก **Camera Log** ให้ตรงกับกล้อง (ถ้าฟุตเทจเป็นวิดีโอปกติ ให้เลือก *Rec.709 - Video*)
-4. ปรับแต่ละกลุ่มจากบนลงล่าง กลุ่มที่ไม่ได้ใช้ปล่อยไว้ที่ค่าเริ่มต้นได้เลย (ค่าเริ่มต้นไม่เปลี่ยนภาพ)
-5. ใช้ **View** เพื่อดูผลของ halation / grain หรือดู false color แล้ว**เปลี่ยนกลับเป็น Final ก่อน render**
+4. เลือก **Look Preset** (เช่น *Cinema Night - Vision3 500T + 2383*) แล้วค่อยปรับละเอียดในกลุ่ม 7 Film, 8 Print, 11 Grain
+5. ปรับแต่ละกลุ่มจากบนลงล่าง กลุ่มที่ไม่ได้ใช้ปล่อยไว้ที่ค่าเริ่มต้นได้เลย (กลุ่ม 2–6 ค่าเริ่มต้นไม่เปลี่ยนภาพ)
+6. ใช้ **View** เพื่อดูผลของ halation / grain หรือดู false color แล้ว**เปลี่ยนกลับเป็น Final ก่อน render**
 
 ทุกกลุ่มมีช่อง **Enable** ให้ปิดเปิด เอาไว้เทียบก่อน/หลังเป็นส่วน ๆ ได้
 
@@ -23,30 +29,50 @@ Input (กล้อง Log) → White Balance → Contrast → RGB Mixer → Col
 | กลุ่ม | พารามิเตอร์ | ทำอะไร |
 |---|---|---|
 | **View / Inspector** | View, Split Position, View Boost, Show Legend, Zebra High / Low | เลือกสิ่งที่เห็นบนจอ (ดูตารางด้านล่าง) |
+| **Look Preset / Node Role** | Look Preset (32 แบบ), Node Role | พรีเซ็ตเลือกฟิล์ม + การล้าง + print + ขนาดฟิล์ม + เกรน + halation ให้ทีเดียว · Node Role ตั้งโหนดสำหรับ PowerGrade (ดู [powergrade/README.md](../powergrade/README.md)) |
 | **1. Input** | Camera Log, Exposure Stops | ถอดรหัส Log ของกล้องเข้าพื้นที่ทำงาน DaVinci Wide Gamut / Intermediate |
 | **2. White Balance** | Temperature, Tint, Red / Green / Blue Gain | สมดุลแสงขาวแบบ CAT02 (+ อุ่น, − เย็น / + ม่วง, − เขียว) |
 | **3. Contrast** | Contrast, Pivot, Shadows, Highlights, Black Point, Highlight Rolloff, Contrast Mode | คอนทราสต์ใน log รอบเทา 18% |
 | **4. RGB Mixer** | Red/Green/Blue from R/G/B (9 ค่า), Preserve Brightness, Offset R/G/B, Contrast R/G/B, Monochrome | แยก / ผสมช่องสี RGB |
 | **5. Color Separation** | Hue / Sat / Lum ของ แดง, เหลือง-ผิว, เขียว, ฟ้า, น้ำเงิน, ม่วง + Global Saturation | ปรับสีทีละช่วงสี |
 | **6. Tone** | Shadow / Midtone / Highlight Hue + Amount, Balance, Fade, Saturation, Vibrance, Color Density | ทำโทน (split toning), ดำแบบ matte |
-| **7. Film Stock** | Film Stock (10 แบบ), Look Strength, Film Exposure, Film Contrast, Film Saturation, Printer Warmth | สีฟิล์ม |
-| **8. Halation** | Amount, Radius (% ของความกว้างภาพ), Threshold (stop เหนือเทา 18%), Hue, Saturation | แสงเรืองสีแดง-ส้มรอบจุดสว่าง |
-| **9. Bloom** | Amount, Radius, Threshold | แสงฟุ้งสีขาวรอบจุดสว่าง (ค่าเริ่มต้นปิดไว้ = 0) |
-| **10. Grain** | Amount, Size (พิกเซล), Color, Shadow Bias, Seed, Animate Grain | เกรนฟิล์ม เปลี่ยนลายทุกเฟรมอัตโนมัติ |
-| **11. Output** | Enable Output, Display, Tone Curve, Output Contrast, Mid Grey Level, Black Toe, White Point, Output Saturation, Hue Preserve, Gamut Compress | คืนจาก Log เป็นสีปกติสำหรับจอ ถ้าปิด *Enable Output* โหนดจะส่งออกเป็น DaVinci Intermediate (log) เพื่อไปต่อ CST / LUT เองได้ |
+| **7. Film Negative + Development** | Negative Film Stock (52 แบบ), Development (10 แบบ), Development Strength, Look Strength, Film Exposure, Film Contrast, Film Saturation, Negative Warmth | ฟิล์มที่ใส่กล้อง + วิธีล้าง — สี, คอนทราสต์, เกรน และ halation ของฟิล์มแต่ละตัวมาด้วยอัตโนมัติ |
+| **8. Print** | Print Stock (11 แบบ + None), Print Exposure, Printer Light R/G/B, Print Contrast, Print Black Density, Print Highlight Rolloff, Print Saturation, Print Flash, Toning + Amount, Print Strength | ฟิล์มพิมพ์ / การสแกน ที่เปลี่ยนเนกาทีฟเป็นภาพบนจอ (ต้องเปิด Output) |
+| **9. Halation** | Amount, Radius (% ของความกว้างภาพ), Threshold (stop เหนือเทา 18%), Hue, Saturation | แสงเรืองสีแดง-ส้มรอบจุดสว่าง — ความแรงคูณตามฟิล์ม (CineStill ≈ 3 เท่า) ระยะคูณตามขนาดฟิล์ม |
+| **10. Bloom** | Amount, Radius, Threshold | แสงฟุ้งสีขาวรอบจุดสว่าง (ค่าเริ่มต้นปิดไว้ = 0) |
+| **11. Grain** | Amount, **Film Format**, Color, Shadow Bias, Seed, Animate Grain | เกรนฟิล์ม: ขนาดและความแรงมาจากฟิล์ม + ขนาดฟิล์ม (Super 8 … IMAX) + ความละเอียดภาพ เปลี่ยนลายทุกเฟรมอัตโนมัติ |
+| **12. Output** | Enable Output, Display, Display Curve, Output Contrast, Mid Grey Level, Black Toe, White Point, Output Saturation, Hue Preserve, Gamut Compress | คืนจาก Log เป็นสีปกติสำหรับจอ (Display Curve ใช้เมื่อ Print Stock = None) ถ้าปิด *Enable Output* โหนดจะส่งออกเป็น DaVinci Intermediate (log) |
+
+## ปรับ Print อย่างไร
+| ตัวปรับ | ผล |
+|---|---|
+| **Print Exposure** | ความสว่างของ print ทั้งภาพ (เหมือนปรับไฟเครื่องพิมพ์) |
+| **Printer Light R / G / B** | หน่วย printer point แบบแล็บฟิล์ม: 12 point = 1 stop · R+ = แดงขึ้น (− = ฟ้า), G+ = เขียวขึ้น (− = ม่วงแดง), B+ = น้ำเงินขึ้น (− = เหลือง) |
+| **Print Contrast** | ความชันของ print curve |
+| **Print Black Density** | + ดำลึกขึ้น · − ดำยกแบบซีด (faded) |
+| **Print Highlight Rolloff** | + ไฮไลต์นุ่มและเก็บรายละเอียดได้ยาวขึ้น · − ไฮไลต์แข็ง สว่างจัด (กลางภาพและเงาไม่เปลี่ยน) |
+| **Print Saturation** | ความอิ่มสีของ print |
+| **Print Flash** | pre-flash ทำให้ดำเป็นสีน้ำนม |
+| **Toning** | Sepia / Selenium / Gold / Cyanotype (เห็นชัดที่สุดกับขาวดำ) |
+| **Print Strength** | 0 = เส้นโค้งจอธรรมดา · 1 = print เต็ม |
+
+## ขาวดำ (แก้บั๊ก greyscale ใน v1.2)
+เดิมเมื่อใช้ฟิล์มขาวดำหรือเปิด *Monochrome* ภาพยังมีสีปนจากเกรนสี, halation สีแดง และ curve ที่ต่างกันในแต่ละช่องสี
+ตอนนี้ถ้าภาพเป็นขาวดำ (ฟิล์มขาวดำ, Monochrome หรือ print ขาวดำ) ทุกขั้นหลังจากนั้นจะเป็นกลางทั้งหมด R = G = B
+ถ้าอยากได้โทนสี ให้ใช้ **Toning** ในกลุ่ม Print
 
 ## เมนู View
 
 | View | เห็นอะไร |
 |---|---|
 | Final | ภาพที่เกรดเสร็จ (ใช้ตอน render) |
-| Split Before-After | ซ้าย = เกรดแต่ไม่มีฟิล์ม/halation/grain · ขวา = ภาพจริง (เลื่อนเส้นด้วย Split Position) |
+| Split Before-After | ซ้าย = เกรดแต่ไม่มีฟิล์ม/print/halation/grain · ขวา = ภาพจริง (เลื่อนเส้นด้วย Split Position) |
 | Halation Only / Bloom Only | เฉพาะแสงที่ halation / bloom เติมเข้ามา บนพื้นดำ |
 | Grain Only | เฉพาะเกรนบนพื้นเทากลาง |
 | Grain Test Card | แผ่นทดสอบเกรน: −3 / 0 / +3 stop และ ramp −6..+6 stop |
 | Difference (film FX) | ความต่างที่ halation + bloom + grain ทำกับภาพ (เทา = ไม่เปลี่ยน) |
 | Halation Mask | จุดสว่างที่เป็นต้นกำเนิด halation |
-| Look Without Halation-Bloom-Grain | สีฟิล์มอย่างเดียว |
+| Look Without Halation-Bloom-Grain | สีฟิล์ม + print อย่างเดียว |
 | False Color IRE / False Color Stops | ดูระดับแสง (ดูความหมายสีที่ [TOOLS.md](TOOLS.md)) — วัดจากภาพก่อนใส่ grain เพื่อไม่ให้สีกระพริบเป็นจุด |
 | Greyscale Luma / Greyscale Zones | ภาพขาวดำ / แบ่งโซน 10% |
 | Zebra / Clipping Check | ลายม้าลายตรงที่สว่างเกิน/มืดเกิน, เช็กช่องสีที่ clip |
@@ -55,7 +81,7 @@ Input (กล้อง Log) → White Balance → Contrast → RGB Mixer → Col
 
 ## ทำไมถึงเร็วขึ้น
 * **โหนดเดียว** ภาพจาก GPU ถูกส่งไปประมวลผลบน CPU แล้วส่งกลับแค่รอบเดียว (การต่อ 9 โหนดแยกต้องส่งไปกลับ 9 รอบ)
-* ส่วนที่เป็นสีล้วน ๆ (Input → Tone, Film Stock, Output) ถูก **"อบ" เป็น 3D LUT ความละเอียด 65³** ทุกครั้งที่ปรับค่า ระหว่างเล่นวิดีโอจึงเหลือแค่การอ่าน LUT
+* ส่วนที่เป็นสีล้วน ๆ (Input → Tone, ฟิล์มเนกาทีฟ + การล้าง, Print + Output) ถูก **"อบ" เป็น 3D LUT ความละเอียด 65³** ทุกครั้งที่ปรับค่า ระหว่างเล่นวิดีโอจึงเหลือแค่การอ่าน LUT
   ส่วนที่ LUT อาจไม่แม่นพอ (เช่นสีอิ่มจัดตรงขอบ gamut) จะคำนวณด้วยสูตรจริงแทนให้อัตโนมัติ
 * **Halation / Bloom** เบลอบนกริดความละเอียดต่ำ ได้ผลเหมือนกัน แต่ใช้แรงประมวลผลน้อยลงมาก
 * **Grain** อ่านจาก grain plate ที่สร้างไว้ล่วงหน้า แต่ละเฟรมและแต่ละช่องสีใช้ตำแหน่งสุ่มของตัวเอง ความแรง ขนาด และการตอบสนองต่อแสงเท่ากับ DCTL

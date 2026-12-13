@@ -1,4 +1,4 @@
-# การทดสอบ DaviFilm (v1.1.1)
+# การทดสอบ DaviFilm (v1.2)
 
 ทุก tool ถูกทดสอบโดยการ **render ภาพจริงผ่าน OFX host** (ตัวโหลด plug-in แบบเดียวกับที่โปรแกรมตัดต่อใช้)
 แล้ววัดค่าพิกเซลที่ออกมา ไม่ใช่แค่เช็กว่าโหลดผ่าน
@@ -27,16 +27,20 @@ CI (GitHub Actions) รันชุดนี้ทุกครั้งที่
 | **C  ทุก View** | ทั้ง 19 View render ได้และให้ผลที่ถูกต้อง เช่น False Color Stops บอก stop ถูก (±0.25), Zebra ขึ้นเฉพาะที่เกินค่า, Grey = ภาพขาวดำ, Split แบ่งที่ตำแหน่งที่ตั้ง |
 | **D  Node แยก / RapidGrade** | ครบ 13 plug-in, RapidGrade / Halation / Grain ตรงกับ DCTL ของตัวเอง ทุก View ของ RapidGrade render ได้ |
 | **E  ความทนทาน** | ทุก parameter ที่ค่า min และ max, ทุกตัวเลือกในเมนู (All-in-One 257 แบบ, RapidGrade 74, FilmLook 59 ฯลฯ) ต้องไม่มี NaN/Inf; ภาพขนาดแปลก 1×1, 7×3, 333×77, 2×600 ทุก View |
+| **B12 คลังฟิล์ม (v1.2)** | ฟิล์มทั้ง 52 ตัว render ได้ ค่าถูกช่วง, ขาวดำ 12 ตัวเป็นกลาง, ฟิล์มสีทุกตัวไม่ซ้ำกัน, Velvia อิ่มกว่า Portra, 500T เงาเย็นกว่า 50D, LomoChrome Purple เปลี่ยนเขียวเป็นม่วง · การล้าง: push เพิ่มคอนทราสต์ตามลำดับ, pull ลด, bleach bypass จืด+แข็ง, push เพิ่มเกรน · เกรนตามฟิล์ม 50D < 500T < Delta 3200 · Print 12 แบบ: ทุกตัวเปลี่ยนภาพ, 2393 แข็งกว่า 2383 แข็งกว่า 3513, printer lights R/G/B ไปทางสีที่ถูก, exposure / contrast / black / rolloff / sat / flash / toning / strength ทำงานถูกทิศ · Film Format: เกรนแรง Super 8 > 16 > S16 > 35 > FF > 65 > IMAX และหยาบกว่าบน 16mm, halation กว้างกว่าบน 16mm, CineStill glow มากกว่า Vision3 · Look Preset ทั้ง 32 ตั้งค่าตรงตาราง ไม่ซ้ำกัน · Node Role 1 → 2 ได้ผลเท่ากับทำในโหนดเดียว · ขาวดำเป็นกลางทุกกรณี |
 | **F  ความเร็ว** | วัดเวลา render HD และ 4K |
 
 | **NaN / Inf** | ภาพที่มีค่า NaN, Inf, ±1e30 (เจอได้ใน RAW / full resolution / ค่าจาก node อื่น) ผ่านทุก plug-in ทุก View ต้องไม่ crash และผลต้องไม่มี NaN |
 | **Thread pool** (`tests/pool_stress.cpp`) | 8 thread เรียก render พร้อมกัน (แบบที่ Resolve render หลายเฟรมพร้อมกัน) งานเล็ก ๆ 160,000 รอบ + ทดสอบด้วย AddressSanitizer |
 
-ผลล่าสุด: **166 ผ่าน, 0 ไม่ผ่าน**, `run_tests.py`: **ALL PASSED**, pool stress: ผ่าน
+ผลล่าสุด: **214 ผ่าน, 0 ไม่ผ่าน**, `run_tests.py`: **ALL PASSED**, pool stress: ผ่าน
 นอกจากนี้ได้รันชุดทดสอบด้วย ThreadSanitizer, AddressSanitizer และ UndefinedBehaviorSanitizer ด้วย
 
 ## Bug ที่เจอจากการทดสอบและแก้แล้ว
 
+- **Greyscale / ขาวดำไม่เป็นกลาง (v1.2)**: ฟิล์มขาวดำ หรือเปิด Monochrome แล้วยังมีเกรนสี halation สีแดง และ curve ต่อช่องสีทำให้ภาพติดสี
+  → ถ้าภาพเป็นขาวดำ ทุกขั้นหลังจากนั้นเป็นกลาง (มีเทสต์ยืนยัน 4 กรณี)
+- **Print Highlight Rolloff แทบไม่มีผล** (เจอจากเทสต์ v1.2) → เปลี่ยนเป็น shoulder ที่บีบเฉพาะส่วนเหนือเทากลาง
 - **Crash ใน Resolve (Mac) ตอนเปิด full resolution** มี 2 สาเหตุ แก้ทั้งคู่แล้ว (v1.1.1)
   1. Thread pool: worker เช็กว่ามีงาน แล้วไปหยิบงานซ้ำอีกครั้ง ช่วงเสี้ยววินาทีนั้นงานอาจหมดไปแล้ว ทำให้ได้ null และ crash
      เกิดบ่อยขึ้นเมื่อ CPU มีหลาย core และภาพใหญ่ เทสต์ pool stress ทำให้ตัวเก่า crash ได้ทุกครั้ง ส่วนตัวใหม่ผ่าน

@@ -10,7 +10,7 @@
 #include "df_engine.h"
 
 #define DF_VERSION_MAJOR 1
-#define DF_VERSION_MINOR 1
+#define DF_VERSION_MINOR 2
 
 void dfDescribeCommon(OFX::ImageEffectDescriptor& desc, const char* label, const char* description, const char* group);
 void dfDefineClips(OFX::ImageEffectDescriptor& desc);

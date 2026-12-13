@@ -8,6 +8,7 @@
 //  Same maths as the node-by-node PowerGrade (DCTL nodes 01..09), rendered
 //  in one pass by the DaviFilm engine.  Every section can be switched off.
 // =============================================================================
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -24,6 +25,7 @@ namespace {
 
 enum Param {
     VIEW, SPLIT, BOOST, LEGEND, ZEBRA_HI, ZEBRA_LO,
+    LOOK_PRESET, NODE_ROLE,
     CAMERA, EXPOSURE,
     WB_ON, TEMP, TINT, GAIN_R, GAIN_G, GAIN_B,
     CON_ON, CONTRAST, PIVOT, SHADOWS, HIGHLIGHTS, BLACK_POINT, ROLLOFF, CON_MODE,
@@ -32,22 +34,26 @@ enum Param {
     SEP_ON, S_RH, S_RS, S_RL, S_YH, S_YS, S_YL, S_GH, S_GS, S_GL, S_CH, S_CS, S_CL,
     S_BH, S_BS, S_BL, S_MH, S_MS, S_ML, GLOBAL_SAT,
     TONE_ON, SH_HUE, SH_AMT, MID_HUE, MID_AMT, HI_HUE, HI_AMT, BALANCE, FADE, TONE_SAT, VIBRANCE, DENSITY,
-    FILM_ON, STOCK, STRENGTH, FILM_EXPO, FILM_CON, FILM_SAT, WARMTH,
+    FILM_ON, STOCK, PROCESS, PROC_AMT, STRENGTH, FILM_EXPO, FILM_CON, FILM_SAT, WARMTH,
+    PRINT, PRINT_EXPO, LIGHT_R, LIGHT_G, LIGHT_B, PRINT_CON, PRINT_BLACK, PRINT_ROLL, PRINT_SAT, PRINT_FLASH,
+    TONING, TONE_AMT, PRINT_MIX,
     HAL_ON, HAL_AMT, HAL_RAD, HAL_THR, HAL_HUE, HAL_SAT,
     BLOOM_ON, BLOOM_AMT, BLOOM_RAD, BLOOM_THR,
-    GRAIN_ON, GRAIN_AMT, GRAIN_SIZE, GRAIN_COLOR, GRAIN_SHADOW, GRAIN_SEED, GRAIN_ANIMATE,
+    GRAIN_ON, GRAIN_AMT, FORMAT, GRAIN_COLOR, GRAIN_SHADOW, GRAIN_SEED, GRAIN_ANIMATE,
     OUT_ON, DISPLAY, CURVE, OUT_CON, MID_GREY, TOE, WHITE, OUT_SAT, HUE_PRESERVE, GAMUT,
     PARAM_COUNT
 };
 
-enum Group { G_VIEW, G_INPUT, G_WB, G_CON, G_MIX, G_SEP, G_TONE, G_FILM, G_HAL, G_BLOOM, G_GRAIN, G_OUT, G_COUNT };
+enum Group { G_VIEW, G_PRESET, G_INPUT, G_WB, G_CON, G_MIX, G_SEP, G_TONE, G_FILM, G_PRINT, G_HAL, G_BLOOM, G_GRAIN, G_OUT, G_COUNT };
 
 const char* kGroupNames[G_COUNT][3] = {   // id, label, open by default
-    {"grpView", "View / Inspector", "1"}, {"grpInput", "1. Input  (camera log)", "1"},
+    {"grpView", "View / Inspector", "1"}, {"grpPreset", "Look Preset / Node Role", "1"},
+    {"grpInput", "1. Input  (camera log)", "1"},
     {"grpWB", "2. White Balance", "0"}, {"grpContrast", "3. Contrast", "0"}, {"grpMixer", "4. RGB Mixer", "0"},
-    {"grpSep", "5. Color Separation", "0"}, {"grpTone", "6. Tone", "0"}, {"grpFilm", "7. Film Stock", "1"},
-    {"grpHal", "8. Halation", "1"}, {"grpBloom", "9. Bloom", "0"}, {"grpGrain", "10. Grain", "1"},
-    {"grpOutput", "11. Output  (display)", "0"},
+    {"grpSep", "5. Color Separation", "0"}, {"grpTone", "6. Tone", "0"},
+    {"grpFilm", "7. Film Negative + Development", "1"}, {"grpPrint", "8. Print", "1"},
+    {"grpHal", "9. Halation", "0"}, {"grpBloom", "10. Bloom", "0"}, {"grpGrain", "11. Grain", "1"},
+    {"grpOutput", "12. Output  (display)", "0"},
 };
 
 struct Def {
@@ -58,8 +64,31 @@ struct Def {
 #define CAMS "DaVinci Intermediate - DWG|ARRI LogC3 - AWG3|ARRI LogC4 - AWG4|Sony S-Log3 - S-Gamut3.Cine|Sony S-Log3 - S-Gamut3|" \
              "Panasonic V-Log - V-Gamut|Canon Log3 - Cinema Gamut|Fujifilm F-Log - F-Gamut|Fujifilm F-Log2 - F-Gamut|" \
              "Apple Log - Rec.2020|Nikon N-Log - Rec.2020|Blackmagic Film Gen5|RED Log3G10 - RWG|Rec.709 - Video"
-#define STOCKS "Clean Neutral|DV-250D Daylight|DV-500T Tungsten Cine|DV-400 Portrait|DV-200 Golden|DV-100 Slide|" \
-               "DV-800 Night|Bleach Bypass|Cross Process|DV-400 Mono BW"
+// negative stocks: ids match df_neg_stock() (0..9 = original DaviFilm stocks)
+#define STOCKS "DaviFilm Clean Neutral|DaviFilm DV-250D Daylight|DaviFilm DV-500T Tungsten Cine|DaviFilm DV-400 Portrait|" \
+    "DaviFilm DV-200 Golden|DaviFilm DV-100 Slide|DaviFilm DV-800 Night|DaviFilm Bleach Bypass|DaviFilm Cross Process|" \
+    "DaviFilm DV-400 Mono BW|" \
+    "Kodak Vision3 50D 5203|Kodak Vision3 250D 5207|Kodak Vision3 200T 5213|Kodak Vision3 500T 5219|" \
+    "Kodak Ektachrome 100D (reversal)|Kodak Double-X 5222 (B&W)|" \
+    "Kodak Portra 160|Kodak Portra 400|Kodak Portra 800|Kodak Ektar 100|Kodak Gold 200|Kodak UltraMax 400|" \
+    "Kodak ColorPlus 200|Kodak Ektachrome E100 (slide)|Kodak Tri-X 400 (B&W)|Kodak T-Max 400 (B&W)|" \
+    "Fujifilm Eterna 500T|Fujifilm Eterna Vivid 500|Fujifilm Reala 500D|Fujifilm Pro 400H|Fujifilm Superia X-TRA 400|" \
+    "Fujifilm Fujicolor C200|Fujifilm Velvia 50 (slide)|Fujifilm Provia 100F (slide)|Fujifilm Acros 100 II (B&W)|" \
+    "CineStill 800T|CineStill 50D|CineStill 400D|" \
+    "Lomography Color Negative 100|Lomography Color Negative 400|Lomography Color Negative 800|" \
+    "LomoChrome Purple|LomoChrome Metropolis|LomoChrome Turquoise|Lomography Berlin Kino 400 (B&W)|" \
+    "Lomography Lady Grey 400 (B&W)|" \
+    "Ilford HP5 Plus 400 (B&W)|Ilford FP4 Plus 125 (B&W)|Ilford Delta 3200 (B&W)|Ilford Pan F Plus 50 (B&W)|" \
+    "Ilford XP2 Super 400 (B&W)|Harman Phoenix 200"
+#define PROCESSES "Normal|Push +1|Push +2|Push +3|Pull -1|Pull -2|Bleach Bypass (skip bleach)|" \
+    "Silver Retention (ENR / CCE)|Cross Process|Flashed Negative"
+#define PRINTS "None - Display Curve (Output section)|Kodak Vision 2383|Kodak Vision Premier 2393|" \
+    "Fujifilm Eterna-CP 3513DI|Fujifilm 3521XD|Kodak 2302 B&W Print|Lab Scan - Frontier style|Lab Scan - Noritsu style|" \
+    "Kodak Endura Paper|Fujifilm Crystal Archive Paper|Ilford Multigrade B&W Paper|Slide Projection"
+#define FORMATS "Super 8mm|16mm|Super 16mm|35mm (Super 35)|35mm Stills (Full Frame)|65mm|IMAX 15/70"
+#define TONINGS "None|Sepia|Selenium|Gold|Cyanotype"
+#define ROLES "Custom (no change)|Node 1 - Input + Balance (log out)|Node 2 - Film + Print + Output (log in)|" \
+    "Everything in this node"
 #define VIEWS "Final|Split Before-After|Halation Only|Bloom Only|Grain Only|Grain Test Card|Difference (film FX)|" \
               "Halation Mask|Look Without Halation-Bloom-Grain|False Color IRE|False Color Stops|Greyscale Luma|" \
               "Greyscale Zones|Zebra|Clipping Check|Red Channel|Green Channel|Blue Channel|Saturation Map"
@@ -73,6 +102,13 @@ const Def kDefs[PARAM_COUNT] = {
     {LEGEND, "legend", "Show Legend", 'b', 1, 0, 1, G_VIEW, nullptr, "Colour legend at the bottom of false colour views."},
     {ZEBRA_HI, "zebraHi", "Zebra High IRE", 'd', 95, 50, 100, G_VIEW, nullptr, nullptr},
     {ZEBRA_LO, "zebraLo", "Zebra Low IRE", 'd', 3, 0, 20, G_VIEW, nullptr, nullptr},
+
+    {LOOK_PRESET, "lookPreset", "Look Preset", 'c', 0, 0, 0, G_PRESET, nullptr,
+     "Picks negative, development, print, film format, grain and halation in one go - then fine tune below. "
+     "Custom = leave the settings as they are."},
+    {NODE_ROLE, "nodeRole", "Node Role", 'c', 0, 0, 0, G_PRESET, ROLES,
+     "Sets which sections this node runs, for the DaviFilm PowerGrade: node 1 decodes the camera and balances "
+     "(outputs log), node 2 is the film look, print and display output (reads log from node 1)."},
 
     {CAMERA, "camera", "Camera Log", 'c', 1, 0, 0, G_INPUT, CAMS, "Log curve + gamut of the footage (set the clip to no colour conversion)."},
     {EXPOSURE, "exposure", "Exposure Stops", 'd', 0, -4, 4, G_INPUT, nullptr, nullptr},
@@ -146,13 +182,34 @@ const Def kDefs[PARAM_COUNT] = {
     {VIBRANCE, "vibrance", "Vibrance", 'd', 0, -1, 1, G_TONE, nullptr, nullptr},
     {DENSITY, "density", "Color Density", 'd', 0, 0, 1, G_TONE, nullptr, nullptr},
 
-    {FILM_ON, "filmOn", "Enable Film Stock", 'b', 1, 0, 1, G_FILM, nullptr, nullptr},
-    {STOCK, "stock", "Film Stock", 'c', 1, 0, 0, G_FILM, STOCKS, nullptr},
+    {FILM_ON, "filmOn", "Enable Film Negative", 'b', 1, 0, 1, G_FILM, nullptr, nullptr},
+    {STOCK, "stock", "Negative Film Stock", 'c', 11, 0, 0, G_FILM, STOCKS,
+     "Camera film.  Grain, halation and colour follow the stock.  Slide films are positives: use print "
+     "'Slide Projection' or 'None'."},
+    {PROCESS, "process", "Development", 'c', 0, 0, 0, G_FILM, PROCESSES,
+     "Lab process: push = more contrast + grain, pull = softer, bleach bypass = silver kept (desaturated, hard), "
+     "cross process = shifted colours, flashed = lifted shadows."},
+    {PROC_AMT, "processAmount", "Development Strength", 'd', 1, 0, 1, G_FILM, nullptr, nullptr},
     {STRENGTH, "strength", "Look Strength", 'd', 1, 0, 1, G_FILM, nullptr, nullptr},
     {FILM_EXPO, "filmExposure", "Film Exposure", 'd', 0, -3, 3, G_FILM, nullptr, nullptr},
     {FILM_CON, "filmContrast", "Film Contrast", 'd', 1, 0.5, 1.5, G_FILM, nullptr, nullptr},
     {FILM_SAT, "filmSat", "Film Saturation", 'd', 1, 0, 2, G_FILM, nullptr, nullptr},
-    {WARMTH, "warmth", "Printer Warmth", 'd', 0, -1, 1, G_FILM, nullptr, nullptr},
+    {WARMTH, "warmth", "Negative Warmth", 'd', 0, -1, 1, G_FILM, nullptr, nullptr},
+
+    {PRINT, "print", "Print Stock", 'c', 1, 0, 0, G_PRINT, PRINTS,
+     "Positive the negative is printed / scanned to.  Needs Output on.  None = use the Output tone curve."},
+    {PRINT_EXPO, "printExposure", "Print Exposure Stops", 'd', 0, -2, 2, G_PRINT, nullptr, "+ = brighter print (printer light density)."},
+    {LIGHT_R, "printerRed", "Printer Light Red", 'd', 0, -24, 24, G_PRINT, nullptr, "Printer points, 12 points = 1 stop.  + = more red."},
+    {LIGHT_G, "printerGreen", "Printer Light Green", 'd', 0, -24, 24, G_PRINT, nullptr, "+ = more green, - = more magenta."},
+    {LIGHT_B, "printerBlue", "Printer Light Blue", 'd', 0, -24, 24, G_PRINT, nullptr, "+ = more blue, - = more yellow."},
+    {PRINT_CON, "printContrast", "Print Contrast", 'd', 1, 0.6, 1.5, G_PRINT, nullptr, nullptr},
+    {PRINT_BLACK, "printBlack", "Print Black Density", 'd', 0, -1, 1, G_PRINT, nullptr, "+ = deeper blacks, - = lifted / faded blacks."},
+    {PRINT_ROLL, "printRolloff", "Print Highlight Rolloff", 'd', 0, -2, 3, G_PRINT, nullptr, "+ = softer, longer highlights (stops)."},
+    {PRINT_SAT, "printSat", "Print Saturation", 'd', 1, 0, 2, G_PRINT, nullptr, nullptr},
+    {PRINT_FLASH, "printFlash", "Print Flash", 'd', 0, 0, 1, G_PRINT, nullptr, "Pre-flash: milky, lifted blacks."},
+    {TONING, "toning", "Toning", 'c', 0, 0, 0, G_PRINT, TONINGS, "Print toning (strongest on black & white)."},
+    {TONE_AMT, "toningAmount", "Toning Amount", 'd', 0.5, 0, 1, G_PRINT, nullptr, nullptr},
+    {PRINT_MIX, "printStrength", "Print Strength", 'd', 1, 0, 1, G_PRINT, nullptr, "0 = neutral display curve, 1 = full print."},
 
     {HAL_ON, "halOn", "Enable Halation", 'b', 1, 0, 1, G_HAL, nullptr, nullptr},
     {HAL_AMT, "halAmount", "Halation Amount", 'd', 0.35, 0, 2, G_HAL, nullptr, nullptr},
@@ -167,8 +224,11 @@ const Def kDefs[PARAM_COUNT] = {
     {BLOOM_THR, "bloomThreshold", "Bloom Threshold Stops", 'd', 2.5, -1, 6, G_BLOOM, nullptr, nullptr},
 
     {GRAIN_ON, "grainOn", "Enable Grain", 'b', 1, 0, 1, G_GRAIN, nullptr, nullptr},
-    {GRAIN_AMT, "grainAmount", "Grain Amount", 'd', 0.35, 0, 2, G_GRAIN, nullptr, nullptr},
-    {GRAIN_SIZE, "grainSize", "Grain Size", 'd', 1.4, 0.5, 6, G_GRAIN, nullptr, "Pixels."},
+    {GRAIN_AMT, "grainAmount", "Grain Amount", 'd', 0.35, 0, 2, G_GRAIN, nullptr,
+     "Scales the grain of the chosen stock (500-speed film at 35mm = this amount)."},
+    {FORMAT, "filmFormat", "Film Format", 'c', 3, 0, 0, G_GRAIN, FORMATS,
+     "Film gauge: smaller film is enlarged more, so its grain is bigger and stronger (and halation spreads further). "
+     "Grain size follows the stock and the picture resolution."},
     {GRAIN_COLOR, "grainColor", "Grain Color", 'd', 0.3, 0, 1, G_GRAIN, nullptr, nullptr},
     {GRAIN_SHADOW, "grainShadow", "Grain Shadow Bias", 'd', 0, -1, 1, G_GRAIN, nullptr, nullptr},
     {GRAIN_SEED, "grainSeed", "Grain Seed", 'i', 0, 0, 10000, G_GRAIN, nullptr, nullptr},
@@ -177,7 +237,8 @@ const Def kDefs[PARAM_COUNT] = {
     {OUT_ON, "outOn", "Enable Output Transform", 'b', 1, 0, 1, G_OUT, nullptr,
      "On: log -> display (normal colour).  Off: the node outputs DaVinci Intermediate log."},
     {DISPLAY, "display", "Display", 'c', 0, 0, 0, G_OUT, "Rec.709 Gamma 2.4|sRGB|Rec.709 Gamma 2.2|P3-D65 Gamma 2.6|Display P3|Rec.2020 Gamma 2.4", nullptr},
-    {CURVE, "curve", "Tone Curve", 'c', 0, 0, 0, G_OUT, "Filmic Neutral|Print Soft|Print Contrast|Print Warm Cine|Print Cool Cine|Linear Clip", nullptr},
+    {CURVE, "curve", "Display Curve", 'c', 0, 0, 0, G_OUT, "Filmic Neutral|Soft|Contrast|Warm Cine|Cool Cine|Linear Clip",
+     "Used when Print Stock = None.  With a print stock the print makes the curve."},
     {OUT_CON, "outContrast", "Output Contrast", 'd', 1, 0.6, 1.6, G_OUT, nullptr, nullptr},
     {MID_GREY, "midGrey", "Mid Grey Level", 'd', 42, 25, 60, G_OUT, nullptr, "Display % for 18% grey."},
     {TOE, "toe", "Black Toe", 'd', 0.008, 0, 0.05, G_OUT, nullptr, nullptr},
@@ -186,6 +247,62 @@ const Def kDefs[PARAM_COUNT] = {
     {HUE_PRESERVE, "huePreserve", "Hue Preserve", 'd', 0.25, 0, 1, G_OUT, nullptr, nullptr},
     {GAMUT, "gamutCompress", "Gamut Compress", 'd', 1, 0, 1, G_OUT, nullptr, nullptr},
 };
+
+// ---------------------------------------------------------------------------
+//  Look presets: popular film looks (negative + development + print + gauge).
+//  Picking one fills in the film / print / grain / halation settings.
+// ---------------------------------------------------------------------------
+struct LookPreset {
+    const char* name;
+    int stock, process, print, format;
+    double grain, halation, bloom;
+    int toning; double toningAmount;
+};
+// print ids: 1 2383, 2 2393, 3 3513DI, 4 3521XD, 5 2302 B&W, 6 Frontier scan, 7 Noritsu scan,
+//            8 Endura, 9 Crystal Archive, 10 Ilford paper, 11 slide projection
+// format ids: 0 Super 8, 1 16mm, 2 Super 16, 3 35mm, 4 35mm stills, 5 65mm, 6 IMAX
+const LookPreset kPresets[] = {
+    {"Custom (keep my settings)", 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {"Cinema Night - Vision3 500T + 2383 (35mm)", 13, 0, 1, 3, 0.35, 0.40, 0.10, 0, 0},
+    {"Cinema Day - Vision3 250D + 2383 (35mm)", 11, 0, 1, 3, 0.30, 0.30, 0.05, 0, 0},
+    {"Clean Commercial - Vision3 50D + 2393 (35mm)", 10, 0, 2, 3, 0.25, 0.25, 0.0, 0, 0},
+    {"Epic Large Format - Vision3 250D + 2383 (65mm)", 11, 0, 1, 5, 0.35, 0.30, 0.05, 0, 0},
+    {"IMAX Night - Vision3 500T + 2383 (IMAX 15/70)", 13, 0, 1, 6, 0.35, 0.35, 0.10, 0, 0},
+    {"Indie 16mm - Vision3 500T Push +1 + 2383", 13, 1, 1, 1, 0.35, 0.45, 0.10, 0, 0},
+    {"Documentary Super 16 - Vision3 250D + 3513", 11, 0, 3, 2, 0.35, 0.35, 0.05, 0, 0},
+    {"Home Movie Super 8 - Ektachrome 100D", 14, 0, 11, 0, 0.35, 0.30, 0.10, 0, 0},
+    {"Soft Cinema - Fuji Eterna 500T + 3513", 26, 0, 3, 3, 0.30, 0.30, 0.05, 0, 0},
+    {"Vivid 16mm - Fuji Eterna Vivid 500 + 3521XD", 27, 0, 4, 1, 0.35, 0.40, 0.05, 0, 0},
+    {"Gritty War - Vision3 500T Bleach Bypass + 2383", 13, 6, 1, 3, 0.45, 0.30, 0.0, 0, 0},
+    {"Silver Drama - Vision3 250D Silver Retention + 2393", 11, 7, 2, 3, 0.35, 0.30, 0.0, 0, 0},
+    {"Neon Night - CineStill 800T (Frontier scan)", 35, 0, 6, 4, 0.35, 0.45, 0.15, 0, 0},
+    {"Daylight Glow - CineStill 50D (Noritsu scan)", 36, 0, 7, 4, 0.25, 0.40, 0.10, 0, 0},
+    {"Portrait - Kodak Portra 400 (Noritsu scan)", 17, 0, 7, 4, 0.30, 0.30, 0.05, 0, 0},
+    {"Fine Portrait - Kodak Portra 160 (Endura print)", 16, 0, 8, 4, 0.25, 0.30, 0.05, 0, 0},
+    {"Pastel - Fujifilm Pro 400H (Frontier scan)", 29, 0, 6, 4, 0.30, 0.30, 0.05, 0, 0},
+    {"Golden Summer - Kodak Gold 200 (Frontier scan)", 20, 0, 6, 4, 0.35, 0.30, 0.05, 0, 0},
+    {"Vivid Landscape - Kodak Ektar 100 (Noritsu scan)", 19, 0, 7, 4, 0.20, 0.30, 0.0, 0, 0},
+    {"Everyday Fuji - Superia X-TRA 400 (Frontier scan)", 30, 0, 6, 4, 0.35, 0.30, 0.05, 0, 0},
+    {"Slide Film - Fujifilm Velvia 50 (projection)", 32, 0, 11, 4, 0.20, 0.20, 0.0, 0, 0},
+    {"Cross Process - Ektachrome E100 in C-41", 23, 8, 6, 4, 0.35, 0.30, 0.05, 0, 0},
+    {"Purple Dream - LomoChrome Purple", 41, 0, 7, 4, 0.35, 0.30, 0.05, 0, 0},
+    {"Muted City - LomoChrome Metropolis", 42, 0, 7, 4, 0.35, 0.30, 0.0, 0, 0},
+    {"Lomo Street - Lomography Color Negative 400", 39, 0, 6, 4, 0.40, 0.30, 0.05, 0, 0},
+    {"Experimental Glow - Harman Phoenix 200", 51, 0, 6, 4, 0.40, 0.45, 0.10, 0, 0},
+    {"Film Noir 35mm - Double-X 5222 + 2302", 15, 0, 5, 3, 0.40, 0.30, 0.0, 0, 0},
+    {"Street B&W - Tri-X 400 Push +1", 24, 1, 10, 4, 0.40, 0.25, 0.0, 0, 0},
+    {"Moody B&W - Ilford HP5 Plus Push +2", 46, 2, 10, 4, 0.40, 0.25, 0.0, 0, 0},
+    {"Low Light B&W - Ilford Delta 3200", 48, 0, 10, 4, 0.40, 0.25, 0.0, 0, 0},
+    {"Fine Art B&W - Acros 100 II (selenium)", 34, 0, 10, 4, 0.30, 0.20, 0.0, 2, 0.40},
+    {"Vintage Sepia - Tri-X 400 (sepia)", 24, 0, 10, 4, 0.40, 0.25, 0.0, 1, 0.60},
+};
+const int kPresetCount = (int)(sizeof(kPresets) / sizeof(kPresets[0]));
+
+std::string presetOptions() {
+    std::string o;
+    for (int i = 0; i < kPresetCount; i++) { if (i) o += '|'; o += kPresets[i].name; }
+    return o;
+}
 
 // ---------------------------------------------------------------------------
 //  colour stages (exactly the chain of DCTL nodes 01..07 / 08)
@@ -262,19 +379,66 @@ public:
         for (int p = CAMERA; p <= DENSITY; p++) P.grade.key.push_back(v[p]);
         P.grade.key.push_back(on(FILM_ON) ? v[FILM_EXPO] : 0.0);
 
+        // black & white picture: monochrome switch, a B&W negative or a B&W print.
+        // Everything after it stays neutral (no colour grain, halation, print tint).
+        const int stock = std::min(std::max((int)v[STOCK], 0), DF_NEG_COUNT - 1);
+        const int proc = (int)v[PROCESS];
+        const float procAmt = f(PROC_AMT);
+        const int print = std::min(std::max((int)v[PRINT], 0), DF_PRINT_COUNT - 1);
+        const bool monoSwitch = on(MIX_ON) && on(MONO);
+        DFStock neg = df_process_stock(df_neg_stock(on(FILM_ON) ? stock : DF_STOCK_NEUTRAL), on(FILM_ON) ? proc : 0, procAmt);
+        const bool printOn = on(OUT_ON) && print != DF_PRINT_NONE;
+        const bool mono = monoSwitch || (on(FILM_ON) && neg.mono > 0.5f) || (printOn && df_print_stock(print).mono > 0.5f);
+
         if (on(FILM_ON)) {
-            const int stock = (int)v[STOCK];
             const float st = f(STRENGTH), co = f(FILM_CON), sa = f(FILM_SAT), wa = f(WARMTH);
+            const int fm = monoSwitch ? 1 : 0;
             P.film.name = "film";
-            P.film.fn = [=](float3 d) { return df_di_encode3(df_film_look(df_di_decode3(d), stock, st, co, sa, wa)); };
-            P.film.key = {(double)stock, st, co, sa, wa};
+            P.film.fn = [=](float3 d) { return df_di_encode3(df_negative(df_di_decode3(d), stock, proc, procAmt, st, co, sa, wa, fm)); };
+            P.film.key = {(double)stock, (double)proc, procAmt, st, co, sa, wa, (double)fm};
         }
         if (on(OUT_ON)) {
             const int disp = (int)v[DISPLAY], curve = (int)v[CURVE];
             const float oc = f(OUT_CON), mid = f(MID_GREY), toe = f(TOE), wh = f(WHITE), os = f(OUT_SAT), hp = f(HUE_PRESERVE), ga = f(GAMUT);
-            P.output.name = "tonemap";
-            P.output.fn = [=](float3 d) { return df_output_tonemap(df_di_decode3(d), disp, curve, oc, mid, toe, wh, os, hp); };
-            P.output.key = {(double)disp, (double)curve, oc, mid, toe, wh, os, hp};
+            const int mo = mono ? 1 : 0;
+            if (printOn) {
+                const float pe = f(PRINT_EXPO), lr = f(LIGHT_R), lg = f(LIGHT_G), lb = f(LIGHT_B), pc = f(PRINT_CON),
+                            pk = f(PRINT_BLACK), pr = f(PRINT_ROLL), ps = f(PRINT_SAT), pf = f(PRINT_FLASH), ta = f(TONE_AMT),
+                            pm = f(PRINT_MIX);
+                const int tn = (int)v[TONING];
+                P.output.name = "print";
+                P.output.fn = [=](float3 d) {
+                    float3 l = df_di_decode3(d);
+                    float3 o = df_print(l, disp, print, pe, make_float3(lr, lg, lb), pc, pk, pr, ps, pf, tn, ta, mo);
+                    if (pm < 0.999f) {
+                        float3 n = mo ? df_output_tonemap_mono(l, disp, curve, oc, mid, toe, wh)
+                                      : df_output_tonemap(l, disp, curve, oc, mid, toe, wh, os, hp);
+                        o = df_lerp3(n, o, pm);
+                    }
+                    return o;
+                };
+                P.output.key = {(double)disp, (double)print, pe, lr, lg, lb, pc, pk, pr, ps, pf, (double)tn, ta, pm, (double)mo};
+                if (pm < 0.999f) for (double x : {(double)curve, (double)oc, (double)mid, (double)toe, (double)wh, (double)os, (double)hp})
+                    P.output.key.push_back(x);
+                // split view 'before': the display curve without the print
+                P.beforeOut.name = "tonemap";
+                P.beforeOut.fn = [=](float3 d) {
+                    float3 l = df_di_decode3(d);
+                    return mo ? df_output_tonemap_mono(l, disp, curve, oc, mid, toe, wh)
+                              : df_output_tonemap(l, disp, curve, oc, mid, toe, wh, os, hp);
+                };
+                P.beforeOut.key = {(double)disp, (double)curve, oc, mid, toe, wh, os, hp, (double)mo};
+                P.beforeOut.encode = disp;
+                P.beforeOut.gamut = ga;
+            } else {
+                P.output.name = "tonemap";
+                P.output.fn = [=](float3 d) {
+                    float3 l = df_di_decode3(d);
+                    return mo ? df_output_tonemap_mono(l, disp, curve, oc, mid, toe, wh)
+                              : df_output_tonemap(l, disp, curve, oc, mid, toe, wh, os, hp);
+                };
+                P.output.key = {(double)disp, (double)curve, oc, mid, toe, wh, os, hp, (double)mo};
+            }
             P.output.encode = disp;
             P.output.gamut = ga;
         } else {
@@ -288,14 +452,20 @@ public:
         }
         const int view = (int)v[VIEW];
         const bool card = view == DV_CARD;
-        P.halOn = on(HAL_ON) && f(HAL_AMT) > 0.0f && !card;
-        P.halAmt = f(HAL_AMT); P.halRad = f(HAL_RAD); P.halThr = f(HAL_THR); P.halHue = f(HAL_HUE); P.halSat = f(HAL_SAT);
+        // film format: grain size (from the stock and the picture width) and strength, halation spread
+        const int fmt = (int)v[FORMAT];
+        const OfxRectD rod = srcClip_->getRegionOfDefinition(args.time);
+        const float widthPx = std::max(1.0f, (float)((rod.x2 - rod.x1) * args.renderScale.x));
+        P.halOn = on(HAL_ON) && f(HAL_AMT) > 0.0f && neg.halation > 0.0f && !card;
+        P.halAmt = f(HAL_AMT) * neg.halation;
+        P.halRad = f(HAL_RAD) * df_format_halation_scale(fmt);
+        P.halThr = f(HAL_THR); P.halHue = f(HAL_HUE); P.halSat = mono ? 0.0f : f(HAL_SAT);
         P.bloomOn = on(BLOOM_ON) && f(BLOOM_AMT) > 0.0f && !card;
         P.bloomAmt = f(BLOOM_AMT); P.bloomRad = f(BLOOM_RAD); P.bloomThr = f(BLOOM_THR);
         P.grainOn = on(GRAIN_ON);
-        P.grainAmt = f(GRAIN_AMT);
-        P.grainSize = std::max(0.5f, f(GRAIN_SIZE) * (float)args.renderScale.x);
-        P.grainChroma = f(GRAIN_COLOR); P.grainShadow = f(GRAIN_SHADOW);
+        P.grainAmt = f(GRAIN_AMT) * neg.grain * df_format_grain_gain(fmt);
+        P.grainSize = df_format_grain_px(fmt, neg.grainUm, widthPx);
+        P.grainChroma = mono ? 0.0f : f(GRAIN_COLOR); P.grainShadow = f(GRAIN_SHADOW);
         int seed = (int)v[GRAIN_SEED];
         if (on(GRAIN_ANIMATE)) seed = (int)(((unsigned)seed + (unsigned)((int)std::floor(args.time) * 7919)) % 1000003u);
         P.seed = seed;
@@ -307,7 +477,52 @@ public:
         renderPipe(args, P);
     }
 
+    // a look preset / node role fills in other parameters (only when the user picks it)
+    void changedParam(const OFX::InstanceChangedArgs& args, const std::string& name) override {
+        if (args.reason != OFX::eChangeUserEdit) return;
+        if (name == "lookPreset") {
+            int i = 0; fetchChoiceParam(name)->getValue(i);
+            if (i > 0 && i < kPresetCount) applyPreset(kPresets[i]);
+        } else if (name == "nodeRole") {
+            int r = 0; fetchChoiceParam(name)->getValue(r);
+            applyRole(r);
+        }
+    }
+
 private:
+    void setB(const char* n, bool x) { fetchBooleanParam(n)->setValue(x); }
+    void setC(const char* n, int x) { fetchChoiceParam(n)->setValue(x); }
+    void setD(const char* n, double x) { fetchDoubleParam(n)->setValue(x); }
+
+    void applyPreset(const LookPreset& L) {
+        setB("filmOn", true); setC("stock", L.stock); setC("process", L.process); setD("processAmount", 1);
+        setD("strength", 1); setD("filmContrast", 1); setD("filmSat", 1); setD("warmth", 0);
+        setB("outOn", true); setC("print", L.print); setD("printExposure", 0);
+        setD("printerRed", 0); setD("printerGreen", 0); setD("printerBlue", 0);
+        setD("printContrast", 1); setD("printBlack", 0); setD("printRolloff", 0); setD("printSat", 1);
+        setD("printFlash", 0); setC("toning", L.toning); setD("toningAmount", L.toning ? L.toningAmount : 0.5);
+        setD("printStrength", 1);
+        setC("filmFormat", L.format); setB("grainOn", true); setD("grainAmount", L.grain);
+        setB("halOn", true); setD("halAmount", L.halation);
+        setB("bloomOn", L.bloom > 0); setD("bloomAmount", L.bloom);
+    }
+
+    void applyRole(int r) {
+        static const char* grade[] = {"wbOn", "conOn", "mixOn", "sepOn", "toneOn"};
+        static const char* look[] = {"filmOn", "halOn", "bloomOn", "grainOn", "outOn"};
+        if (r == 1) {                       // node 1: camera decode + balance, outputs DaVinci Intermediate log
+            for (const char* n : grade) setB(n, true);
+            for (const char* n : look) setB(n, false);
+        } else if (r == 2) {                // node 2: reads DaVinci Intermediate from node 1, film look -> display
+            setC("camera", 0); setD("exposure", 0);
+            for (const char* n : grade) setB(n, false);
+            for (const char* n : look) setB(n, true);
+        } else if (r == 3) {
+            for (const char* n : grade) setB(n, true);
+            for (const char* n : look) setB(n, true);
+        }
+    }
+
     void fetchAll(double t, double* v) {
         for (const Def& d : kDefs) {
             switch (d.type) {
@@ -362,7 +577,7 @@ public:
                 pd = p;
             } else {
                 OFX::ChoiceParamDescriptor* p = desc.defineChoiceParam(d.name);
-                std::string opts(d.options);
+                std::string opts(d.id == LOOK_PRESET ? presetOptions() : std::string(d.options));
                 size_t s = 0;
                 for (;;) {
                     size_t e = opts.find('|', s);

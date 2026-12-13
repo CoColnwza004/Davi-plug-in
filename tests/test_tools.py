@@ -15,7 +15,7 @@ that it runs:
 env: OFX_TEST_HOST=.../ofxtesthost  OFX_PLUGIN_PATH=dir containing DaviFilm.ofx.bundle
 usage: test_tools.py [--quick]      (--quick skips the parameter sweep and the speed test)
 """
-import hashlib, os, subprocess, sys, tempfile, time
+import hashlib, os, re, subprocess, sys, tempfile, time
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -128,7 +128,9 @@ def ring(img, r0, r1, cx=240, cy=135):
     return img[(d2 >= r0 * r0) & (d2 < r1 * r1)].mean(0)
 def far(img): return np.concatenate([img[:40, :40].reshape(-1, 3), img[-40:, -40:].reshape(-1, 3)])
 
-CLEAN = dict(halOn=0, bloomOn=0, grainOn=0)                 # deterministic: no spatial effects
+# deterministic: no spatial effects; print = None (display curve) = the node-by-node PowerGrade output
+CLEAN = dict(halOn=0, bloomOn=0, grainOn=0, print=0)
+LEGACY = dict(stock=1, print=0)                              # the v1.0 defaults (DV-250D, display curve)
 NOFILM = dict(CLEAN, filmOn=0)
 BLUE, GREEN, RED, SKIN = 12, 13, 14, 1
 
@@ -146,9 +148,9 @@ def chain(src, ins=None, wb=None, con=None, mix=None, sep=None, tone=None, film=
     return ti.read_pfm(dctl("08_DaviFilm_Output.dctl", a, **(out or {})))
 
 ref = chain(CHART, film=dict(uiGrainAmt=0, uiHalAmt=0))
-e = np.abs(aio(CHART, grainOn=0, halOn=0) - ref)
+e = np.abs(aio(CHART, grainOn=0, halOn=0, **LEGACY) - ref)
 check(e.max() < 5e-3, f"default settings (no halation / grain): max err {e.max():.4f}, mean {e.mean():.5f}")
-e = np.abs(aio(CHART, grainOn=0) - chain(CHART, film=dict(uiGrainAmt=0)))
+e = np.abs(aio(CHART, grainOn=0, **LEGACY) - chain(CHART, film=dict(uiGrainAmt=0)))
 check(e.mean() < 2e-3, f"default settings with halation: mean err {e.mean():.5f}  (OFX gaussian blur vs DCTL 48-tap spiral)")
 SET_D = dict(ins=dict(uiCamera=1, uiExposure=0.3), wb=dict(uiTemp=30, uiTint=-10, uiGainB=1.05),
              con=dict(uiContrast=1.3, uiShadows=0.4, uiHighlights=-0.3, uiSoftclip=0.3),
@@ -159,7 +161,7 @@ SET_D = dict(ins=dict(uiCamera=1, uiExposure=0.3), wb=dict(uiTemp=30, uiTint=-10
 SET_O = dict(exposure=0.3, temp=30, tint=-10, gainB=1.05, contrast=1.3, shadows=0.4, highlights=-0.3, rolloff=0.3,
              mixRG=0.1, mixRR=0.9, offB=0.01, sepYH=-5, sepYS=-0.2, sepGS=-0.4, sepBH=8, sepGlobalSat=1.1,
              shAmt=0.5, hiAmt=0.4, fade=0.2, vibrance=0.2, density=0.3, stock=2, strength=0.8, halAmount=0.8,
-             bloomAmount=0.3, grainOn=0, warmth=0.2, curve=3, outContrast=1.1, outSat=1.1)
+             bloomAmount=0.3, grainOn=0, warmth=0.2, curve=3, outContrast=1.1, outSat=1.1, print=0)
 fx_off = dict(SET_D, film=dict(SET_D["film"], uiHalAmt=0, uiBloomAmt=0))
 e = np.abs(aio(CHART, **dict(SET_O, halOn=0, bloomOn=0)) - chain(CHART, **fx_off))
 check(e.max() < 6e-3, f"every section changed (no halation / bloom / grain): max err {e.max():.4f}, mean {e.mean():.5f}")
@@ -261,13 +263,13 @@ f = aio(CHART, filmExposure=1, **CLEAN); check(step(f, 6)[1] > step(aio(CHART, *
 fl = aio(CHART, **CLEAN)
 f = aio(CHART, filmContrast=1.4, **CLEAN); check(step(f, 10)[1] - step(f, 2)[1] > step(fl, 10)[1] - step(fl, 2)[1] + 0.02, "Film Contrast 1.4 widens the tonal range")
 f = aio(CHART, filmSat=0, **CLEAN); check(chroma(patch(f, RED)) < 0.5 * chroma(patch(fl, RED)), "Film Saturation 0 desaturates")
-f = aio(CHART, warmth=1, **CLEAN); w, w0 = step(f, 6), step(fl, 6); check(w[0] - w[2] > w0[0] - w0[2] + 0.02, "Printer Warmth +1 warms")
+f = aio(CHART, warmth=1, **CLEAN); w, w0 = step(f, 6), step(fl, 6); check(w[0] - w[2] > w0[0] - w0[2] + 0.02, "Negative Warmth +1 warms")
 
 # =============================================================================
 section("B8 Halation  (one bright light on a dark background)")
 # =============================================================================
 H0 = aio(DISC, **NOFILM)
-HAL = dict(halOn=1, halAmount=1.0, halRadius=3, filmOn=0, grainOn=0, bloomOn=0)
+HAL = dict(halOn=1, halAmount=1.0, halRadius=3, filmOn=0, grainOn=0, bloomOn=0, print=0)
 H1 = aio(DISC, **HAL)
 d = ring(H1, 8, 20) - ring(H0, 8, 20)
 check(d[0] > 0.02 and d[0] > 1.5 * d[2], f"glow around the light, red-orange (dR {d[0]:.3f} dG {d[1]:.3f} dB {d[2]:.3f})")
@@ -282,16 +284,16 @@ check(dh[1] / dh[0] > d[1] / d[0] + 0.05, "Halation Hue 45 -> more orange / yell
 Hs = aio(DISC, **dict(HAL, halSat=0))
 ds = ring(Hs, 8, 20) - ring(H0, 8, 20)
 check(ds[2] / ds[0] > 0.8, "Halation Saturation 0 -> neutral glow")
-check(np.abs(aio(DISC, halAmount=1.0, halOn=0, filmOn=0, grainOn=0) - H0).max() < 1e-6, "Enable Halation off -> no glow")
+check(np.abs(aio(DISC, halAmount=1.0, halOn=0, filmOn=0, grainOn=0, print=0) - H0).max() < 1e-6, "Enable Halation off -> no glow")
 
 # =============================================================================
 section("B9 Bloom")
 # =============================================================================
-B1 = aio(DISC, bloomAmount=1.0, halOn=0, filmOn=0, grainOn=0)
+B1 = aio(DISC, bloomAmount=1.0, halOn=0, filmOn=0, grainOn=0, print=0)
 db = ring(B1, 12, 40) - ring(H0, 12, 40)
 check(db.min() > 0.01 and db[2] / db[0] > 0.7, f"soft neutral glow (dR {db[0]:.3f} dB {db[2]:.3f})")
 check(np.abs(far(B1) - far(H0)).max() < 1e-4, "no change far from the light")
-B2 = aio(DISC, bloomAmount=1.0, bloomRadius=8, halOn=0, filmOn=0, grainOn=0)
+B2 = aio(DISC, bloomAmount=1.0, bloomRadius=8, halOn=0, filmOn=0, grainOn=0, print=0)
 check((ring(B2, 60, 90) - ring(H0, 60, 90)).mean() > (ring(B1, 60, 90) - ring(H0, 60, 90)).mean(), "bigger Bloom Radius reaches further")
 
 # =============================================================================
@@ -311,8 +313,11 @@ def corr(a, lag):
     a = a - a.mean(); return float((a[:, :-lag] * a[:, lag:]).mean() / (a * a).mean())
 ca, cb = corr(og[20:-20, 20:220, 1], 1), corr(dg[20:-20, 20:220, 1], 1)
 check(abs(ca - cb) < 0.12, f"grain size matches the DCTL (neighbour correlation {ca:.2f} vs {cb:.2f})")
-Gs = aio(FLAT, grainAmount=0.5, grainSize=4, halOn=0, filmOn=0)
-check(corr(Gs[20:-20, 20:220, 1], 3) > corr(G1[20:-20, 20:220, 1], 3) + 0.2, "Grain Size 4 -> coarser grain")
+# film format decides the grain size: on a UHD-wide frame 16mm grain is coarser than 35mm
+FLATW = save("flat_wide", ti.di_encode(np.full((120, 3840, 3), 0.18)))
+GW = {fm: aio(FLATW, camera=0, filmFormat=fm, grainAmount=0.5, halOn=0, grainAnimate=0, **dict(LEGACY, stock=13)) for fm in range(7)}
+check(corr(GW[1][20:-20, 100:-100, 1], 2) > corr(GW[3][20:-20, 100:-100, 1], 2) + 0.15,
+      f"Film Format 16mm -> coarser grain than 35mm (corr {corr(GW[1][20:-20, 100:-100, 1], 2):.2f} vs {corr(GW[3][20:-20, 100:-100, 1], 2):.2f})")
 Gm = aio(FLAT, grainAmount=0.5, grainColor=0, halOn=0, filmOn=0)[20:-20, 20:220].reshape(-1, 3)
 Gc = aio(FLAT, grainAmount=0.5, grainColor=1, halOn=0, filmOn=0)[20:-20, 20:220].reshape(-1, 3)
 check(np.corrcoef(Gm[:, 0], Gm[:, 2])[0, 1] > 0.98, "Grain Color 0 -> monochrome grain")
@@ -326,6 +331,132 @@ check(np.abs(aio(FLAT, grainAmount=0.5, grainSeed=77, halOn=0, filmOn=0) - G1).m
 def dark_vs_mid(img): return img[20:-20, 260:460].std() / img[20:-20, 20:220].std()
 gp = aio(FLAT, grainAmount=0.5, grainShadow=1, halOn=0, filmOn=0); gn = aio(FLAT, grainAmount=0.5, grainShadow=-1, halOn=0, filmOn=0)
 check(dark_vs_mid(gp) > dark_vs_mid(gn), "Grain Shadow Bias +1 puts more grain in the shadows")
+
+# =============================================================================
+section("B12 Film library: negatives, development, print, film format, presets, node roles")
+# =============================================================================
+STOCK_N, PRINT_N, PROC_N = 52, 12, 10
+BW_STOCKS = {9, 15, 24, 25, 34, 44, 45, 46, 47, 48, 49, 50}
+neg = {k: aio(CHART, stock=k, **CLEAN) for k in range(STOCK_N)}
+ok_finite = all(np.isfinite(v).all() and v.min() >= 0 and v.max() <= 1 for v in neg.values())
+check(ok_finite, f"all {STOCK_N} negative stocks render valid display values")
+bw_ok = all((neg[k].max(2) - neg[k].min(2)).max() < 3e-3 for k in BW_STOCKS)
+check(bw_ok, f"the {len(BW_STOCKS)} black & white stocks are neutral (R = G = B)")
+colour_ok = all(chroma(patch(neg[k], RED)) > 0.1 for k in range(STOCK_N) if k not in BW_STOCKS)
+check(colour_ok, "every colour stock keeps colour")
+same = [(a, b) for a in range(STOCK_N) for b in range(a + 1, STOCK_N)
+        if a not in BW_STOCKS and b not in BW_STOCKS and np.abs(neg[a] - neg[b]).mean() < 0.002]
+check(not same, f"every colour stock has its own look (identical pairs: {same[:5]})")
+def rel_con(img): return step(img, 10)[1] - step(img, 2)[1]
+check(chroma(patch(neg[32], RED)) > chroma(patch(neg[17], RED)) + 0.05, "Velvia 50 is more saturated than Portra 400")
+w500, w50 = step(neg[13], 2), step(neg[10], 2)
+check(w500[2] - w500[0] > w50[2] - w50[0], "Vision3 500T has cooler (teal) shadows than 50D")
+lp = patch(neg[41], GREEN)
+check(lp[0] > lp[1] and lp[2] > lp[1], f"LomoChrome Purple turns green to purple ({lp.round(2)})")
+tq = patch(neg[43], SKIN)
+check(tq[2] > tq[0], f"LomoChrome Turquoise turns skin / orange to blue ({tq.round(2)})")
+
+# development
+c = {p: rel_con(aio(CHART, stock=13, process=p, **CLEAN)) for p in range(PROC_N)}
+check(c[0] < c[1] < c[2] < c[3], f"Push +1/+2/+3 -> more contrast ({c[0]:.3f} < {c[1]:.3f} < {c[2]:.3f} < {c[3]:.3f})")
+check(c[5] < c[4] < c[0], f"Pull -1/-2 -> less contrast ({c[5]:.3f} < {c[4]:.3f} < {c[0]:.3f})")
+bb = aio(CHART, stock=13, process=6, **CLEAN); n0 = aio(CHART, stock=13, **CLEAN)
+check(chroma(patch(bb, RED)) < 0.75 * chroma(patch(n0, RED)) and rel_con(bb) > rel_con(n0), "Bleach Bypass -> desaturated + harder")
+enr = aio(CHART, stock=13, process=7, **CLEAN)
+check(chroma(patch(bb, RED)) < chroma(patch(enr, RED)) < chroma(patch(n0, RED)), "Silver Retention sits between normal and bleach bypass")
+xp = aio(CHART, stock=23, process=8, **CLEAN)
+check(np.abs(xp - aio(CHART, stock=23, **CLEAN)).mean() > 0.02, "Cross Process shifts the colours")
+fl = aio(CHART, stock=13, process=9, **CLEAN)
+check(step(fl, 1)[1] > step(n0, 1)[1] + 0.01 and abs(step(fl, 10)[1] - step(n0, 10)[1]) < 0.02, "Flashed Negative lifts the shadows only")
+check(np.abs(aio(CHART, stock=13, process=2, processAmount=0, **CLEAN) - n0).max() < 2e-3, "Development Strength 0 == normal")
+FL = dict(camera=0, halOn=0, grainAnimate=0, grainAmount=0.5, print=0)
+g_n = aio(FLATW, stock=13, **FL)[20:-20, 100:-100].std()
+g_p = aio(FLATW, stock=13, process=2, **FL)[20:-20, 100:-100].std()
+check(g_p > 1.2 * g_n, f"Push +2 -> more grain (std {g_p:.4f} vs {g_n:.4f})")
+gs = [aio(FLATW, stock=k, **FL)[20:-20, 100:-100].std() for k in (10, 13, 48)]
+check(gs[0] < gs[1] < gs[2], f"stock grain: 50D < 500T < Delta 3200 ({gs[0]:.4f} < {gs[1]:.4f} < {gs[2]:.4f})")
+
+# print
+P0 = aio(CHART, stock=13, **CLEAN)
+prints = {p: aio(CHART, stock=13, **dict(CLEAN, print=p)) for p in range(PRINT_N)}
+check(all(np.isfinite(v).all() and v.min() >= 0 and v.max() <= 1 for v in prints.values()), f"all {PRINT_N} print stocks render valid display values")
+check(all(np.abs(prints[p] - P0).mean() > 0.003 for p in range(1, PRINT_N)), "every print stock changes the picture")
+check(all((prints[p].max(2) - prints[p].min(2)).max() < 3e-3 for p in (5, 10)), "B&W prints (2302, Multigrade) give a neutral B&W picture")
+check(rel_con(prints[2]) > rel_con(prints[1]) > rel_con(prints[3]), "2393 is harder than 2383, 3513 softer")
+PR = dict(CLEAN, stock=13, print=1)
+pb = prints[1]
+def stepp(img): return step(img, 6)
+v = aio(CHART, printExposure=1, **PR); check(stepp(v)[1] > stepp(pb)[1] + 0.05, "Print Exposure +1 brightens")
+for ch, nm in ((0, "printerRed"), (1, "printerGreen"), (2, "printerBlue")):
+    v = stepp(aio(CHART, **dict(PR, **{nm: 12}))); b0 = stepp(pb)
+    others = [k for k in range(3) if k != ch]
+    check(v[ch] - v[others].mean() > b0[ch] - b0[others].mean() + 0.02, f"{nm} +12 points -> more {'RGB'[ch]}")
+v = aio(CHART, printContrast=1.4, **PR); check(rel_con(v) > rel_con(pb) + 0.03, "Print Contrast 1.4 widens the range")
+v = aio(CHART, printBlack=1, **PR); check(step(v, 1)[1] < step(pb, 1)[1] - 0.005, "Print Black Density +1 -> deeper blacks")
+v = aio(CHART, printBlack=-1, **PR); check(step(v, 1)[1] > step(pb, 1)[1] + 0.005, "Print Black Density -1 -> lifted blacks")
+v = aio(CHART, printRolloff=2, **PR); check(step(v, 11)[1] < step(pb, 11)[1] - 0.01, "Print Highlight Rolloff +2 -> softer highlights")
+v = aio(CHART, printSat=0, **PR); check(max(chroma(patch(v, i)) for i in range(18)) < 0.01, "Print Saturation 0 -> black & white")
+v = aio(CHART, printFlash=1, **PR); check(step(v, 0)[1] > step(pb, 0)[1] + 0.01, "Print Flash lifts the blacks")
+v = aio(CHART, printStrength=0, **PR); check(np.abs(v - aio(CHART, **dict(PR, print=0))).max() < 3e-3, "Print Strength 0 == no print (display curve)")
+v = stepp(aio(CHART, toning=1, toningAmount=1, stock=24, **dict(CLEAN, print=10)))
+check(v[0] > v[2] + 0.03, "Sepia toning warms a B&W print")
+v = aio(CHART, toning=4, toningAmount=1, stock=24, **dict(CLEAN, print=10)); check(stepp(v)[2] > stepp(v)[0] + 0.03, "Cyanotype toning -> blue")
+
+# film format
+sd = [GW[fm][20:-20, 100:-100].std() for fm in range(7)]
+check(all(sd[i] > sd[i + 1] for i in range(6)), "grain strength: Super 8 > 16mm > Super 16 > 35mm > 35mm stills > 65mm > IMAX  (" + " > ".join(f"{x:.4f}" for x in sd) + ")")
+H16 = aio(DISC, **dict(HAL, filmFormat=1)); H65 = aio(DISC, **dict(HAL, filmFormat=5))
+check((ring(H16, 25, 40) - ring(H0, 25, 40))[0] > (ring(H65, 25, 40) - ring(H0, 25, 40))[0] + 0.002, "halation spreads further on 16mm than on 65mm")
+Hcs = aio(DISC, **dict(HAL, filmOn=1, stock=35, print=0)); Hv3 = aio(DISC, **dict(HAL, filmOn=1, stock=13, print=0))
+check((ring(Hcs, 8, 20) - ring(H0, 8, 20))[0] > 1.5 * (ring(Hv3, 8, 20) - ring(H0, 8, 20))[0], "CineStill 800T (no anti-halation layer) glows much more than Vision3 500T")
+
+# look presets: picking one in the menu fills in the settings
+def edits(src, edit, **kw):
+    out = os.path.join(TMP, "e_" + hashlib.md5(repr((src, sorted(edit.items()), sorted(kw.items()))).encode()).hexdigest() + ".pfm")
+    r = subprocess.run([HOST, "render", AIO, src, out, "0"] + [f"!{k}={v}" for k, v in edit.items()] + [f"{k}={v}" for k, v in kw.items()],
+                       capture_output=True, text=True, env=dict(os.environ, DF_DUMP_PARAMS="1"))
+    if r.returncode: raise RuntimeError(f"exit {r.returncode} {r.stderr.strip()}")
+    vals = {l.split()[1]: float(l.split()[2]) for l in r.stdout.splitlines() if l.startswith("PARAM ")}
+    return ti.read_pfm(out).astype(np.float64), vals
+code = open(os.path.join(HERE, "..", "ofx", "src", "DaviFilmAllInOne.cpp")).read()
+table = re.findall(r'^\s*\{"([^"]+)", (\d+), (\d+), (\d+), (\d+), ([\d.]+), ([\d.]+), ([\d.]+), (\d+), ([\d.]+)\},', code, re.M)
+check(len(table) >= 30, f"{len(table) - 1} look presets defined")
+bad, looks = [], []
+for i, row in enumerate(table):
+    if i == 0: continue
+    img, vals = edits(CHART, {"lookPreset": i})
+    want = dict(stock=int(row[1]), process=int(row[2]), print=int(row[3]), filmFormat=int(row[4]), grainAmount=float(row[5]),
+                halAmount=float(row[6]), bloomAmount=float(row[7]), toning=int(row[8]), filmOn=1, outOn=1, grainOn=1)
+    wrong = [k for k, v in want.items() if abs(vals.get(k, -99) - v) > 1e-6]
+    if wrong or not np.isfinite(img).all() or img.min() < 0 or img.max() > 1: bad.append((row[0], wrong))
+    looks.append(img)
+check(not bad, f"every look preset sets its negative / process / print / format / grain / halation and renders ({bad[:3]})")
+dup = [(i + 1, j + 1) for i in range(len(looks)) for j in range(i) if np.abs(looks[i] - looks[j]).mean() < 0.003]
+check(not dup, f"every look preset looks different ({dup[:4]})")
+img, vals = edits(CHART, {"lookPreset": 0}, stock=5, print=3)
+check(vals["stock"] == 5 and vals["print"] == 3, "Look Preset 'Custom' keeps the user's settings")
+
+# node roles (PowerGrade): node 1 = input + balance -> log, node 2 = film + print + output from log
+GRADE = dict(exposure=0.3, temp=20, contrast=1.2, sepGlobalSat=1.1, shAmt=0.3)
+n1, v1 = edits(CHART, {"nodeRole": 1}, **GRADE)
+check(all(v1[k] == 0 for k in ("filmOn", "halOn", "bloomOn", "grainOn", "outOn")) and all(v1[k] == 1 for k in ("wbOn", "conOn", "mixOn", "sepOn", "toneOn")),
+      "Node Role 1 turns on the grade sections and off the film / print / output")
+n1p = save("node1", n1.astype(np.float32))
+n2, v2 = edits(n1p, {"nodeRole": 2}, **dict(GRADE, stock=13))
+check(v2["camera"] == 0 and all(v2[k] == 0 for k in ("wbOn", "conOn", "mixOn", "sepOn", "toneOn")), "Node Role 2 reads DaVinci Intermediate and skips the grade sections")
+# compare without the spatial effects: role 2 turns them on, so switch them off after the role (plain overrides win)
+n2c = aio(n1p, camera=0, exposure=0, wbOn=0, conOn=0, mixOn=0, sepOn=0, toneOn=0, stock=13, print=1, halOn=0, bloomOn=0, grainOn=0)
+one = aio(CHART, stock=13, print=1, halOn=0, bloomOn=0, grainOn=0, **GRADE)
+e = np.abs(n2c - one)
+check(e.max() < 6e-3, f"Node 1 -> Node 2 == everything in one node (max err {e.max():.4f})")
+
+# black & white stays neutral everywhere (greyscale fix)
+for nm, kw in (("Monochrome + colour stock + print + colour grain + halation", dict(mono=1, stock=17, print=1, grainColor=1, halAmount=1)),
+               ("B&W stock + colour grain + Warm display curve", dict(stock=24, print=0, curve=3, grainColor=1)),
+               ("colour stock printed on B&W paper + colour grain", dict(stock=17, print=10, grainColor=1)),
+               ("B&W stock pushed +2 on 2383", dict(stock=46, process=2, print=1, grainColor=1))):
+    m = aio(CHART, **kw)
+    check((m.max(2) - m.min(2)).max() < 3e-3, f"B&W neutral: {nm}")
 
 # =============================================================================
 section("B11 Output (log -> display)")
@@ -363,7 +494,7 @@ v = aio(DISC, view=6, filmOn=0, halAmount=1.0, halRadius=3, grainOn=0)
 check(np.abs(far(v)[:, 1] - 0.42).max() < 0.02 and ring(v, 8, 20)[0] - 0.42 > 0.03, "Difference: grey where nothing changes, bright where halation adds light")
 v = aio(DISC, view=7, filmOn=0)
 check(v[135, 240].max() > 0.3 and far(v).max() < 0.01, "Halation Mask: the lights that make halation")
-v = aio(CHART, view=8); check(np.abs(v - aio(CHART, **CLEAN)).max() < 1e-5, "Look Without Halation-Bloom-Grain")
+v = aio(CHART, view=8); check(np.abs(v - aio(CHART, halOn=0, bloomOn=0, grainOn=0)).max() < 1e-5, "Look Without Halation-Bloom-Grain")
 v = aio(CHART, view=9, **NOFILM)
 check(np.abs(step(v, 6) - [0.2, 0.8, 0.2]).max() < 0.01, f"False Color IRE: 18% grey = green ({step(v, 6).round(2)})")
 check(np.abs(v[350, 850] - [1, 0, 0]).max() < 0.01, "False Color IRE: clipped window = red")

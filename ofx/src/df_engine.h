@@ -77,6 +77,7 @@ struct DFPipe {
     bool splitBeforeIsSource = true;         // split left side: source, or the grade without film effects
     bool legend = true; float zebraHi = 95.0f, zebraLo = 3.0f;
     bool inspectBeforeGrain = false;         // measuring views ignore the grain
+    DFStage beforeOut;                       // split view 'before' output (default: the output stage)
 };
 
 // ---------------------------------------------------------------------------
@@ -304,6 +305,8 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
     if (P.output) outL = cache.get(3, P.output);
     const bool inspector = view >= DV_FC_IRE;
     if (inspector && !P.output && P.inspectOut) inspL = cache.get(4, P.inspectOut);
+    std::shared_ptr<const DFLut3D> beforeL;
+    if (view == DV_SPLIT && P.beforeOut) beforeL = cache.get(5, P.beforeOut);
 
     prof.lap("luts");
     std::atomic<long> miss[3] = {{0}, {0}, {0}};
@@ -318,10 +321,17 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
     std::unique_ptr<DFEncoder> outEnc, inspEnc;
     if (outL && P.output.encode >= 0) outEnc.reset(new DFEncoder(P.output.encode, P.output.gamut));
     if (inspL && P.inspectOut.encode >= 0) inspEnc.reset(new DFEncoder(P.inspectOut.encode, P.inspectOut.gamut));
+    std::unique_ptr<DFEncoder> beforeEnc;
+    if (beforeL && P.beforeOut.encode >= 0) beforeEnc.reset(new DFEncoder(P.beforeOut.encode, P.beforeOut.gamut));
     auto out = [&](float3 d) {
         if (!outL) return d;
         float3 o = lutOr(*outL, d, P.output.fn, 2);
         return outEnc ? (*outEnc)(o) : o;
+    };
+    auto before = [&](float3 d) {               // split view, left side: no film look, no print
+        if (!beforeL) return out(d);
+        float3 o = dfLutOr(*beforeL, d, P.beforeOut.fn);
+        return beforeEnc ? (*beforeEnc)(o) : o;
     };
     auto disp = [&](float3 d) {
         if (outL) return out(d);
@@ -419,7 +429,7 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
             switch (view) {
             case DV_SPLIT:
                 if (x == splitX || x == splitX + 1) r = df_f3(0.75f);
-                else if (x < splitX) r = P.splitBeforeIsSource ? s : out(a);
+                else if (x < splitX) r = P.splitBeforeIsSource ? s : before(a);
                 else r = out(odi);
                 break;
             case DV_HALO:  r = out(df_di_encode3((P.haloViewWithBloom ? haloC + bloomC : haloC) * P.boost)); break;

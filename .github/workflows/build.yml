@@ -10,6 +10,8 @@ on:
 jobs:
   linux:
     name: Linux build + tests
+    # macOS is the target platform: Linux / Windows only on a manual run or a release tag
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -90,6 +92,8 @@ jobs:
 
   windows:
     name: Windows build
+    # macOS is the target platform: Linux / Windows only on a manual run or a release tag
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -116,6 +120,8 @@ jobs:
   package:
     name: Package release zip
     needs: [linux, macos, windows]
+    # macOS is the target platform: Linux / Windows only on a manual run or a release tag
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04
     permissions:
       contents: write

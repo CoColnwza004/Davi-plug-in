@@ -538,6 +538,10 @@ typedef struct {
     float3 shTint;     // shadow tint (stops)
     float3 hiTint;     // highlight tint (stops)
     float  mono;       // 1 = black & white
+    float  grain;      // grain strength relative to a 500-speed cine negative (1.0)
+    float  grainUm;    // typical grain clump size on the film (micrometres)
+    float  halation;   // halation tendency (1 = normal anti-halation backing)
+    float  reversal;   // 1 = slide / reversal film (a positive: no print needed)
 } DFStock;
 
 #define DF_STOCK_NEUTRAL     0
@@ -557,6 +561,7 @@ __DEVICE__ DFStock df_stock(int id) {
     s.slope = df_f3(1.0f); s.offset = df_f3(0.0f); s.toe = df_f3(0.3f); s.shoulder = df_f3(0.3f);
     s.xtalk = df_identity(); s.sat = 1.0f; s.subtr = 0.1f;
     s.shTint = df_f3(0.0f); s.hiTint = df_f3(0.0f); s.mono = 0.0f;
+    s.grain = 1.0f; s.grainUm = 8.0f; s.halation = 1.0f; s.reversal = 0.0f;
     if (id == DF_STOCK_D250) {          // "DV-250D Daylight": clean, warm highlights, cool deep shadows
         s.slope = make_float3(1.00f, 0.98f, 0.94f); s.offset = make_float3(0.04f, 0.0f, -0.06f);
         s.toe = make_float3(0.40f, 0.40f, 0.34f); s.shoulder = make_float3(0.50f, 0.52f, 0.62f);
@@ -620,8 +625,7 @@ __DEVICE__ float df_film_channel(float e, float slope, float offset, float toe, 
 
 // Film negative character.  Input/Output: scene linear DWG
 //  strength 0..1, contrast / sat multipliers around the stock values
-__DEVICE__ float3 df_film_look(float3 lin, int stockId, float strength, float contrast, float satMul, float warmth) {
-    DFStock s = df_stock(stockId);
+__DEVICE__ float3 df_film_apply(float3 lin, DFStock s, float strength, float contrast, float satMul, float warmth) {
     float3 di = df_di_encode3(lin);
     float3 e = make_float3(df_stops_from_di(di.x), df_stops_from_di(di.y), df_stops_from_di(di.z));
     if (s.mono > 0.5f) {
@@ -647,6 +651,10 @@ __DEVICE__ float3 df_film_look(float3 lin, int stockId, float strength, float co
     if (strength >= 0.999f) return f;
     return df_di_decode3(df_lerp3(di, df_di_encode3(f), strength));
 }
+__DEVICE__ float3 df_film_look(float3 lin, int stockId, float strength, float contrast, float satMul, float warmth) {
+    return df_film_apply(lin, df_stock(stockId), strength, contrast, satMul, warmth);
+}
+
 
 // ---------------------------------------------------------------------------
 //  Halation / bloom  (energy masks are blurred by the caller)
@@ -845,6 +853,354 @@ __DEVICE__ float3 df_camera_to_lin_dwg(float3 rgb, int cam) {
     float3 lin = make_float3(df_curve_decode(rgb.x, cv), df_curve_decode(rgb.y, cv), df_curve_decode(rgb.z, cv));
     return df_mul(df_gamut_to_dwg(df_cam_gamut(cam)), lin);
 }
+
+// ---------------------------------------------------------------------------
+//  Film stock library  (All-in-One: negative -> process -> print)
+//
+//  Characters are approximations of how each film is generally described and
+//  looks in use (colour bias, contrast, saturation, grain, halation), built for
+//  grading - they are not measured from manufacturer data, and DaviFilm is not
+//  affiliated with any film maker.  Ids 0..9 are the original DaviFilm stocks.
+// ---------------------------------------------------------------------------
+#define DF_NEG_COUNT 52
+
+__DEVICE__ DFMat3 df_xt(float k) {   // dye crosstalk: k > 0 softer colour, k < 0 more separation
+    return df_m3(1.0f - 2.0f * k, k, k, k, 1.0f - 2.0f * k, k, k, k, 1.0f - 2.0f * k);
+}
+__DEVICE__ DFStock df_mkc(float3 slope, float3 off, float toe, float sh, float xt, float sat, float subtr,
+                          float3 shT, float3 hiT, float grain, float um, float hal, float rev) {
+    DFStock s = df_stock(DF_STOCK_NEUTRAL);
+    s.slope = slope; s.offset = off; s.toe = df_f3(toe); s.shoulder = df_f3(sh); s.xtalk = df_xt(xt);
+    s.sat = sat; s.subtr = subtr; s.shTint = shT; s.hiTint = hiT;
+    s.grain = grain; s.grainUm = um; s.halation = hal; s.reversal = rev;
+    return s;
+}
+__DEVICE__ DFStock df_mkbw(float slope, float toe, float sh, float grain, float um, float hal) {
+    DFStock s = df_stock(DF_STOCK_BW400);
+    s.slope = df_f3(slope); s.toe = df_f3(toe); s.shoulder = df_f3(sh);
+    s.grain = grain; s.grainUm = um; s.halation = hal;
+    return s;
+}
+
+__DEVICE__ DFStock df_neg_stock(int id) {
+    if (id < DF_STOCK_COUNT) {          // DaviFilm originals keep their old character
+        DFStock s = df_stock(id);
+        if (id == DF_STOCK_S100) { s.grain = 0.45f; s.grainUm = 5.0f; s.reversal = 1.0f; }
+        if (id == DF_STOCK_N800) { s.grain = 1.2f; s.grainUm = 9.5f; }
+        if (id == DF_STOCK_BW400) { s.grain = 1.15f; s.grainUm = 9.0f; s.halation = 0.8f; }
+        return s;
+    }
+    // ---- Kodak motion picture -------------------------------------------------
+    if (id == 10) return df_mkc(make_float3(1.00f, 1.00f, 0.98f), make_float3(0.02f, 0.0f, -0.02f), 0.30f, 0.35f, 0.03f, 1.06f, 0.20f,
+                                make_float3(-0.02f, 0.0f, 0.03f), make_float3(0.04f, 0.02f, -0.03f), 0.45f, 5.0f, 1.0f, 0.0f);   // Vision3 50D 5203
+    if (id == 11) return df_mkc(make_float3(1.00f, 0.99f, 0.96f), make_float3(0.03f, 0.0f, -0.04f), 0.35f, 0.45f, 0.04f, 1.02f, 0.22f,
+                                make_float3(-0.04f, 0.0f, 0.05f), make_float3(0.06f, 0.03f, -0.05f), 0.70f, 6.5f, 1.0f, 0.0f);   // Vision3 250D 5207
+    if (id == 12) return df_mkc(make_float3(0.99f, 1.00f, 1.01f), make_float3(-0.01f, 0.0f, 0.02f), 0.38f, 0.45f, 0.04f, 1.00f, 0.22f,
+                                make_float3(-0.07f, 0.01f, 0.07f), make_float3(0.05f, 0.03f, -0.04f), 0.65f, 6.0f, 1.0f, 0.0f);  // Vision3 200T 5213
+    if (id == 13) return df_mkc(make_float3(0.97f, 1.00f, 1.03f), make_float3(-0.04f, 0.0f, 0.05f), 0.48f, 0.60f, 0.05f, 0.95f, 0.28f,
+                                make_float3(-0.13f, 0.03f, 0.11f), make_float3(0.11f, 0.04f, -0.07f), 1.00f, 8.0f, 1.0f, 0.0f);  // Vision3 500T 5219
+    if (id == 14) return df_mkc(make_float3(1.18f, 1.18f, 1.20f), make_float3(-0.02f, 0.0f, 0.04f), 0.22f, 0.30f, -0.05f, 1.22f, 0.40f,
+                                make_float3(-0.04f, 0.0f, 0.07f), make_float3(0.0f, 0.01f, 0.0f), 0.50f, 5.5f, 0.7f, 1.0f);      // Ektachrome 100D (reversal)
+    if (id == 15) return df_mkbw(1.15f, 0.35f, 0.45f, 1.30f, 9.0f, 0.8f);                                                   // Double-X 5222
+    // ---- Kodak stills ----------------------------------------------------------
+    if (id == 16) return df_mkc(make_float3(0.92f, 0.92f, 0.90f), make_float3(0.04f, 0.02f, -0.02f), 0.55f, 0.75f, 0.06f, 0.92f, 0.12f,
+                                make_float3(0.0f, 0.01f, 0.02f), make_float3(0.05f, 0.03f, -0.02f), 0.55f, 5.5f, 1.0f, 0.0f);    // Portra 160
+    if (id == 17) return df_mkc(make_float3(0.91f, 0.90f, 0.87f), make_float3(0.07f, 0.03f, -0.04f), 0.58f, 0.85f, 0.06f, 0.96f, 0.12f,
+                                make_float3(0.02f, 0.02f, 0.01f), make_float3(0.08f, 0.04f, -0.04f), 0.75f, 7.0f, 1.0f, 0.0f);    // Portra 400
+    if (id == 18) return df_mkc(make_float3(0.95f, 0.94f, 0.92f), make_float3(0.06f, 0.02f, -0.04f), 0.55f, 0.70f, 0.06f, 0.98f, 0.18f,
+                                make_float3(0.0f, 0.02f, 0.02f), make_float3(0.08f, 0.04f, -0.04f), 0.95f, 8.5f, 1.0f, 0.0f);    // Portra 800
+    if (id == 19) return df_mkc(make_float3(1.08f, 1.08f, 1.10f), make_float3(0.02f, 0.0f, -0.01f), 0.30f, 0.40f, -0.04f, 1.28f, 0.35f,
+                                make_float3(-0.02f, 0.0f, 0.04f), make_float3(0.02f, 0.01f, -0.02f), 0.40f, 4.5f, 1.0f, 0.0f);   // Ektar 100
+    if (id == 20) return df_mkc(make_float3(1.03f, 1.00f, 0.93f), make_float3(0.08f, 0.04f, -0.10f), 0.40f, 0.55f, 0.04f, 1.12f, 0.30f,
+                                make_float3(0.02f, 0.01f, -0.02f), make_float3(0.10f, 0.06f, -0.10f), 0.85f, 7.5f, 1.0f, 0.0f);   // Gold 200
+    if (id == 21) return df_mkc(make_float3(1.05f, 1.03f, 0.97f), make_float3(0.07f, 0.03f, -0.06f), 0.38f, 0.50f, 0.03f, 1.15f, 0.30f,
+                                make_float3(0.0f, 0.02f, 0.0f), make_float3(0.08f, 0.05f, -0.07f), 0.95f, 8.0f, 1.0f, 0.0f);     // UltraMax 400
+    if (id == 22) return df_mkc(make_float3(1.00f, 0.98f, 0.94f), make_float3(0.07f, 0.03f, -0.06f), 0.45f, 0.60f, 0.06f, 1.05f, 0.25f,
+                                make_float3(0.02f, 0.02f, -0.01f), make_float3(0.08f, 0.05f, -0.06f), 0.90f, 8.0f, 1.0f, 0.0f);   // ColorPlus 200
+    if (id == 23) return df_mkc(make_float3(1.16f, 1.16f, 1.18f), make_float3(-0.02f, 0.0f, 0.05f), 0.22f, 0.32f, -0.05f, 1.20f, 0.40f,
+                                make_float3(-0.03f, 0.0f, 0.06f), make_float3(-0.01f, 0.0f, 0.02f), 0.40f, 5.0f, 0.7f, 1.0f);    // Ektachrome E100
+    if (id == 24) return df_mkbw(1.12f, 0.32f, 0.45f, 1.25f, 10.0f, 0.8f);                                                  // Tri-X 400
+    if (id == 25) return df_mkbw(1.05f, 0.40f, 0.50f, 0.80f, 7.0f, 0.8f);                                                   // T-Max 400
+    // ---- Fujifilm ----------------------------------------------------------------
+    if (id == 26) return df_mkc(make_float3(0.92f, 0.93f, 0.94f), make_float3(-0.02f, 0.02f, 0.02f), 0.60f, 0.70f, 0.08f, 0.82f, 0.15f,
+                                make_float3(-0.08f, 0.05f, 0.05f), make_float3(0.04f, 0.03f, -0.02f), 0.95f, 8.0f, 1.0f, 0.0f);  // Eterna 500T
+    if (id == 27) return df_mkc(make_float3(1.00f, 1.00f, 1.00f), make_float3(-0.01f, 0.01f, 0.02f), 0.45f, 0.60f, 0.04f, 1.05f, 0.25f,
+                                make_float3(-0.07f, 0.04f, 0.05f), make_float3(0.06f, 0.03f, -0.03f), 0.95f, 8.0f, 1.0f, 0.0f);  // Eterna Vivid 500
+    if (id == 28) return df_mkc(make_float3(0.97f, 0.97f, 0.97f), make_float3(0.0f, 0.02f, 0.0f), 0.48f, 0.60f, 0.05f, 0.97f, 0.20f,
+                                make_float3(-0.04f, 0.04f, 0.02f), make_float3(0.04f, 0.03f, -0.02f), 0.85f, 7.5f, 1.0f, 0.0f);  // Reala 500D
+    if (id == 29) return df_mkc(make_float3(0.88f, 0.90f, 0.90f), make_float3(-0.01f, 0.03f, 0.02f), 0.65f, 0.85f, 0.07f, 0.88f, 0.12f,
+                                make_float3(-0.04f, 0.05f, 0.04f), make_float3(0.02f, 0.03f, 0.0f), 0.80f, 7.0f, 1.0f, 0.0f);    // Pro 400H
+    if (id == 30) return df_mkc(make_float3(1.00f, 1.02f, 1.00f), make_float3(0.0f, 0.04f, 0.0f), 0.42f, 0.55f, 0.04f, 1.08f, 0.25f,
+                                make_float3(-0.05f, 0.06f, 0.02f), make_float3(0.04f, 0.03f, -0.03f), 0.95f, 8.0f, 1.0f, 0.0f);  // Superia X-TRA 400
+    if (id == 31) return df_mkc(make_float3(1.00f, 1.00f, 1.00f), make_float3(-0.01f, 0.03f, 0.02f), 0.42f, 0.55f, 0.05f, 1.02f, 0.22f,
+                                make_float3(-0.04f, 0.04f, 0.03f), make_float3(0.03f, 0.03f, -0.02f), 0.90f, 7.5f, 1.0f, 0.0f);  // Fujicolor C200
+    if (id == 32) return df_mkc(make_float3(1.25f, 1.25f, 1.28f), make_float3(0.0f, -0.02f, 0.03f), 0.20f, 0.28f, -0.08f, 1.45f, 0.50f,
+                                make_float3(0.02f, -0.04f, 0.07f), make_float3(0.0f, 0.0f, 0.01f), 0.30f, 4.0f, 0.7f, 1.0f);     // Velvia 50
+    if (id == 33) return df_mkc(make_float3(1.15f, 1.15f, 1.16f), make_float3(0.0f, 0.0f, 0.01f), 0.24f, 0.32f, -0.05f, 1.18f, 0.38f,
+                                make_float3(-0.02f, 0.0f, 0.04f), make_float3(0.0f, 0.0f, 0.0f), 0.35f, 4.5f, 0.7f, 1.0f);       // Provia 100F
+    if (id == 34) return df_mkbw(1.06f, 0.38f, 0.42f, 0.40f, 5.0f, 0.7f);                                                   // Acros 100 II
+    // ---- CineStill (motion picture film without the anti-halation layer) ----------
+    if (id == 35) return df_mkc(make_float3(1.04f, 1.06f, 1.10f), make_float3(-0.08f, 0.02f, 0.10f), 0.40f, 0.55f, 0.03f, 1.02f, 0.30f,
+                                make_float3(-0.16f, 0.06f, 0.14f), make_float3(0.14f, 0.05f, -0.06f), 1.05f, 8.5f, 3.0f, 0.0f);  // CineStill 800T
+    if (id == 36) return df_mkc(make_float3(1.06f, 1.05f, 1.02f), make_float3(0.05f, 0.01f, -0.04f), 0.26f, 0.34f, 0.02f, 1.12f, 0.26f,
+                                make_float3(-0.03f, 0.01f, 0.04f), make_float3(0.07f, 0.03f, -0.04f), 0.45f, 5.0f, 2.0f, 0.0f);   // CineStill 50D
+    if (id == 37) return df_mkc(make_float3(1.00f, 0.99f, 0.96f), make_float3(0.05f, 0.01f, -0.04f), 0.40f, 0.50f, 0.04f, 1.06f, 0.24f,
+                                make_float3(-0.03f, 0.01f, 0.04f), make_float3(0.08f, 0.04f, -0.05f), 0.80f, 7.0f, 2.3f, 0.0f);  // CineStill 400D
+    // ---- Lomography ----------------------------------------------------------------
+    if (id == 38) return df_mkc(make_float3(1.04f, 1.02f, 1.00f), make_float3(0.06f, 0.02f, -0.04f), 0.38f, 0.50f, 0.02f, 1.15f, 0.30f,
+                                make_float3(0.0f, 0.02f, 0.02f), make_float3(0.07f, 0.04f, -0.05f), 0.70f, 6.5f, 1.0f, 0.0f);    // Color Negative 100
+    if (id == 39) return df_mkc(make_float3(1.05f, 1.03f, 1.00f), make_float3(0.08f, 0.02f, -0.04f), 0.38f, 0.50f, 0.02f, 1.18f, 0.30f,
+                                make_float3(-0.02f, 0.03f, 0.03f), make_float3(0.09f, 0.04f, -0.05f), 1.05f, 8.5f, 1.0f, 0.0f);  // Color Negative 400
+    if (id == 40) return df_mkc(make_float3(1.02f, 1.00f, 0.98f), make_float3(0.07f, 0.03f, -0.03f), 0.45f, 0.55f, 0.03f, 1.12f, 0.28f,
+                                make_float3(-0.04f, 0.05f, 0.03f), make_float3(0.09f, 0.05f, -0.05f), 1.30f, 10.0f, 1.1f, 0.0f); // Color Negative 800
+    if (id == 41) {                     // LomoChrome Purple: greens turn purple, blues turn green-teal
+        DFStock s = df_mkc(make_float3(1.05f, 1.05f, 1.05f), make_float3(0.02f, 0.0f, 0.02f), 0.35f, 0.50f, 0.0f, 1.15f, 0.25f,
+                           make_float3(0.02f, -0.02f, 0.04f), make_float3(0.04f, 0.0f, 0.02f), 0.95f, 8.0f, 1.0f, 0.0f);
+        s.xtalk = df_m3(0.45f, 0.55f, 0.0f, 0.15f, 0.10f, 0.75f, 0.05f, 0.55f, 0.40f);
+        return s;
+    }
+    if (id == 42) return df_mkc(make_float3(1.12f, 1.12f, 1.12f), make_float3(0.02f, 0.02f, -0.02f), 0.30f, 0.45f, 0.10f, 0.45f, 0.10f,
+                                make_float3(-0.02f, 0.02f, 0.0f), make_float3(0.05f, 0.05f, -0.02f), 0.95f, 8.0f, 1.0f, 0.0f);   // LomoChrome Metropolis
+    if (id == 43) {                     // LomoChrome Turquoise: warm tones turn turquoise, blue skies turn golden
+        DFStock s = df_mkc(make_float3(1.05f, 1.05f, 1.05f), make_float3(0.0f, 0.02f, 0.02f), 0.35f, 0.50f, 0.0f, 1.10f, 0.25f,
+                           make_float3(-0.02f, 0.02f, 0.03f), make_float3(0.04f, 0.03f, -0.02f), 0.95f, 8.0f, 1.0f, 0.0f);
+        s.xtalk = df_m3(0.15f, 0.15f, 0.70f, 0.20f, 0.60f, 0.20f, 0.70f, 0.15f, 0.15f);
+        return s;
+    }
+    if (id == 44) return df_mkbw(0.98f, 0.50f, 0.55f, 1.10f, 9.0f, 0.8f);                                                   // Berlin Kino 400
+    if (id == 45) return df_mkbw(1.06f, 0.40f, 0.50f, 1.20f, 9.5f, 0.8f);                                                   // Lady Grey 400
+    // ---- Ilford / Harman ------------------------------------------------------------
+    if (id == 46) return df_mkbw(1.02f, 0.40f, 0.50f, 1.20f, 10.0f, 0.8f);                                                  // HP5 Plus 400
+    if (id == 47) return df_mkbw(1.06f, 0.35f, 0.45f, 0.60f, 6.0f, 0.8f);                                                   // FP4 Plus 125
+    if (id == 48) return df_mkbw(0.95f, 0.55f, 0.55f, 1.90f, 14.0f, 0.8f);                                                  // Delta 3200
+    if (id == 49) return df_mkbw(1.20f, 0.28f, 0.38f, 0.35f, 4.0f, 0.7f);                                                   // Pan F Plus 50
+    if (id == 50) return df_mkbw(0.96f, 0.50f, 0.60f, 0.70f, 6.5f, 0.8f);                                                   // XP2 Super 400
+    if (id == 51) return df_mkc(make_float3(1.18f, 1.12f, 1.06f), make_float3(0.08f, 0.0f, -0.06f), 0.25f, 0.35f, -0.02f, 1.15f, 0.35f,
+                                make_float3(-0.06f, 0.0f, 0.06f), make_float3(0.12f, 0.04f, -0.08f), 1.35f, 11.0f, 2.6f, 0.0f);  // Harman Phoenix 200
+    return df_stock(DF_STOCK_NEUTRAL);
+}
+
+// ---------------------------------------------------------------------------
+//  Development (lab process)
+// ---------------------------------------------------------------------------
+#define DF_PROC_NORMAL   0
+#define DF_PROC_PUSH1    1
+#define DF_PROC_PUSH2    2
+#define DF_PROC_PUSH3    3
+#define DF_PROC_PULL1    4
+#define DF_PROC_PULL2    5
+#define DF_PROC_BLEACH   6      // bleach bypass / skip bleach: all silver kept
+#define DF_PROC_ENR      7      // partial silver retention (ENR / CCE style)
+#define DF_PROC_CROSS    8      // cross processing (slide in C-41 / negative in E-6)
+#define DF_PROC_FLASH    9      // flashed negative (pre-exposure lifts the shadows)
+
+__DEVICE__ float df_process_stops(int proc) {
+    if (proc == DF_PROC_PUSH1) return 1.0f;
+    if (proc == DF_PROC_PUSH2) return 2.0f;
+    if (proc == DF_PROC_PUSH3) return 3.0f;
+    if (proc == DF_PROC_PULL1) return -1.0f;
+    if (proc == DF_PROC_PULL2) return -2.0f;
+    return 0.0f;
+}
+// changes the stock character (contrast, toe, saturation, grain) - amt 0..1
+__DEVICE__ DFStock df_process_stock(DFStock s, int proc, float amt) {
+    float n = df_process_stops(proc) * amt;
+    if (n > 0.0f) {                                   // push: more contrast, denser blacks, more grain
+        s.slope = s.slope * (1.0f + 0.10f * n);
+        s.toe = s.toe * (1.0f + 0.22f * n);
+        s.sat = s.sat * (1.0f + 0.04f * n);
+        s.grain = s.grain * (1.0f + 0.30f * n);
+        s.grainUm = s.grainUm * (1.0f + 0.12f * n);
+    } else if (n < 0.0f) {                            // pull: flatter, finer grain
+        float m = -n;
+        s.slope = s.slope * (1.0f - 0.09f * m);
+        s.toe = s.toe * (1.0f - 0.15f * m);
+        s.shoulder = s.shoulder * (1.0f + 0.15f * m);
+        s.sat = s.sat * (1.0f - 0.05f * m);
+        s.grain = s.grain * (1.0f - 0.15f * m);
+    }
+    if (proc == DF_PROC_BLEACH || proc == DF_PROC_ENR) {
+        float k = (proc == DF_PROC_BLEACH ? 1.0f : 0.45f) * amt;
+        s.slope = s.slope * (1.0f + 0.18f * k);
+        s.toe = s.toe * (1.0f - 0.30f * k);
+        s.grain = s.grain * (1.0f + 0.15f * k);
+    }
+    if (proc == DF_PROC_CROSS && s.mono < 0.5f) {
+        s.slope = s.slope * df_lerp3(df_f3(1.0f), make_float3(1.12f, 1.06f, 0.84f), amt);
+        s.offset = s.offset + make_float3(0.0f, 0.06f, -0.08f) * amt;
+        s.toe = df_lerp3(s.toe, make_float3(0.25f, 0.30f, 0.45f), amt);
+        s.sat = s.sat * (1.0f + 0.20f * amt);
+        s.subtr = s.subtr + 0.10f * amt;
+        s.shTint = s.shTint + make_float3(-0.10f, 0.05f, 0.14f) * amt;
+        s.hiTint = s.hiTint + make_float3(0.06f, 0.10f, -0.14f) * amt;
+        s.grain = s.grain * (1.0f + 0.15f * amt);
+    }
+    return s;
+}
+
+// negative: stock + process.  Input / output scene linear DWG.  forceMono = black & white result
+__DEVICE__ float3 df_negative(float3 lin, int negId, int proc, float procAmt, float strength, float contrast,
+                              float satMul, float warmth, int forceMono) {
+    DFStock s = df_process_stock(df_neg_stock(negId), proc, procAmt);
+    if (forceMono != 0) s.mono = 1.0f;
+    if (proc == DF_PROC_FLASH) lin = lin + df_f3(DF_MID_GREY * 0.044f * procAmt);   // ~4.5 stops under grey
+    float3 f = df_film_apply(lin, s, strength, contrast, satMul, warmth);
+    if (proc == DF_PROC_BLEACH || proc == DF_PROC_ENR) {
+        float k = (proc == DF_PROC_BLEACH ? 1.0f : 0.45f) * procAmt;
+        f = df_saturation(f, 1.0f - 0.55f * k);         // retained silver = neutral density over the dyes
+    }
+    if (s.mono > 0.5f) f = df_f3(df_luma_dwg(f));
+    return f;
+}
+
+// ---------------------------------------------------------------------------
+//  Print stocks  (negative -> positive -> display)
+// ---------------------------------------------------------------------------
+typedef struct {
+    float3 c;          // per channel contrast of the print curve
+    float  toe;        // black toe (flare / Dmax)
+    float  white;      // stops above grey that reach print white
+    float  sat;        // print saturation
+    float3 shT;        // shadow colour (stops)
+    float3 hiT;        // highlight colour (stops)
+    float  mono;       // black & white print
+    float  mid;        // display % for 18% grey
+} DFPrint;
+
+#define DF_PRINT_NONE   0
+#define DF_PRINT_COUNT  12
+
+__DEVICE__ DFPrint df_mkprint(float3 c, float toe, float white, float sat, float3 shT, float3 hiT, float mono, float mid) {
+    DFPrint p;
+    p.c = c; p.toe = toe; p.white = white; p.sat = sat; p.shT = shT; p.hiT = hiT; p.mono = mono; p.mid = mid;
+    return p;
+}
+__DEVICE__ DFPrint df_print_stock(int id) {
+    float3 z = df_f3(0.0f);
+    if (id == 1) return df_mkprint(make_float3(1.48f, 1.45f, 1.50f), 0.012f, 6.0f, 1.06f,      // Kodak Vision 2383
+                                   make_float3(-0.10f, 0.0f, 0.06f), make_float3(0.06f, 0.03f, -0.05f), 0.0f, 40.0f);
+    if (id == 2) return df_mkprint(make_float3(1.55f, 1.52f, 1.58f), 0.010f, 6.2f, 1.12f,      // Kodak Vision Premier 2393
+                                   make_float3(-0.08f, 0.0f, 0.05f), make_float3(0.05f, 0.03f, -0.04f), 0.0f, 40.0f);
+    if (id == 3) return df_mkprint(make_float3(1.38f, 1.36f, 1.36f), 0.014f, 6.4f, 0.96f,      // Fujifilm Eterna-CP 3513DI
+                                   make_float3(-0.06f, 0.04f, 0.03f), make_float3(0.0f, 0.02f, 0.0f), 0.0f, 41.0f);
+    if (id == 4) return df_mkprint(make_float3(1.50f, 1.48f, 1.48f), 0.011f, 6.2f, 1.02f,      // Fujifilm 3521XD
+                                   make_float3(-0.07f, 0.03f, 0.04f), make_float3(0.02f, 0.02f, -0.01f), 0.0f, 40.0f);
+    if (id == 5) return df_mkprint(df_f3(1.50f), 0.010f, 6.2f, 0.0f, z, z, 1.0f, 40.0f);       // Kodak 2302 B&W print
+    if (id == 6) return df_mkprint(make_float3(1.36f, 1.36f, 1.34f), 0.013f, 6.4f, 1.10f,      // lab scan, Frontier style
+                                   make_float3(-0.04f, 0.04f, 0.03f), make_float3(-0.01f, 0.02f, 0.01f), 0.0f, 42.0f);
+    if (id == 7) return df_mkprint(make_float3(1.24f, 1.24f, 1.24f), 0.012f, 7.0f, 1.00f,      // lab scan, Noritsu style
+                                   make_float3(0.01f, 0.0f, 0.0f), make_float3(0.04f, 0.02f, -0.02f), 0.0f, 43.0f);
+    if (id == 8) return df_mkprint(make_float3(1.32f, 1.30f, 1.30f), 0.015f, 6.8f, 1.04f,      // Kodak Endura paper
+                                   make_float3(0.0f, 0.01f, 0.02f), make_float3(0.04f, 0.02f, -0.02f), 0.0f, 42.0f);
+    if (id == 9) return df_mkprint(make_float3(1.34f, 1.33f, 1.32f), 0.014f, 6.6f, 1.08f,      // Fujifilm Crystal Archive paper
+                                   make_float3(-0.03f, 0.03f, 0.03f), make_float3(0.0f, 0.02f, 0.0f), 0.0f, 42.0f);
+    if (id == 10) return df_mkprint(df_f3(1.38f), 0.013f, 6.6f, 0.0f, z, z, 1.0f, 42.0f);       // Ilford Multigrade B&W paper
+    if (id == 11) return df_mkprint(df_f3(1.20f), 0.009f, 6.8f, 1.00f, z, z, 0.0f, 41.0f);      // slide projection
+    return df_mkprint(df_f3(DF_TONE_C), DF_TONE_TOE, DF_TONE_WHITE, 1.0f, z, z, 0.0f, 42.0f);
+}
+
+// B&W / print toning
+#define DF_TONING_NONE      0
+#define DF_TONING_SEPIA     1
+#define DF_TONING_SELENIUM  2
+#define DF_TONING_GOLD      3
+#define DF_TONING_CYANOTYPE 4
+__DEVICE__ float3 df_toning(float3 d, int toning, float amt) {
+    if (toning == DF_TONING_NONE || amt <= 0.0f) return d;
+    float Y = df_luma_dwg(d);
+    float3 t = make_float3(1.00f, 0.80f, 0.58f);                         // sepia
+    if (toning == DF_TONING_SELENIUM)  t = make_float3(0.92f, 0.80f, 0.86f);
+    if (toning == DF_TONING_GOLD)      t = make_float3(0.84f, 0.92f, 1.08f);
+    if (toning == DF_TONING_CYANOTYPE) t = make_float3(0.45f, 0.72f, 1.10f);
+    t = t / _fmaxf(df_luma_dwg(t), 1.0e-4f);
+    float w = amt;
+    if (toning == DF_TONING_SELENIUM) w = amt * (1.0f - df_smooth(0.0f, 0.6f, Y));   // selenium tones the shadows
+    return df_lerp3(d, t * Y, df_sat01(w));
+}
+
+// display tone curve for a black & white picture: the green curve on luminance (neutral)
+__DEVICE__ float3 df_output_tonemap_mono(float3 lin, int disp, int curve, float contrast, float midPct, float toe, float whiteStops) {
+    float c = DF_TONE_C;
+    if (curve == DF_CURVE_SOFT) c = 1.05f;
+    if (curve == DF_CURVE_CONTRAST) c = 1.45f;
+    if (curve == DF_CURVE_WARM || curve == DF_CURVE_COOL) c = 1.30f;
+    float mid = _powf(df_clamp(midPct, 5.0f, 80.0f) / 100.0f, 2.4f);
+    float Y = df_luma_dwg(lin);
+    float y = (curve == DF_CURVE_CLIP) ? Y * (mid / DF_MID_GREY) : df_tone_apply(Y, c * contrast, mid, toe, whiteStops);
+    return df_mul(df_dwg_to_display(disp), df_f3(y));
+}
+
+__DEVICE__ float df_print_roll(float x, float k) {
+    if (x <= DF_MID_GREY) return x;
+    float st = _log2f(x / DF_MID_GREY);
+    st = k > 0.0f ? st / (1.0f + k * st) : st * (1.0f - k);
+    return DF_MID_GREY * _exp2f(st);
+}
+
+// Print: scene linear DWG (the developed negative) -> display linear (display primaries, not gamut mapped)
+//   expo       print exposure (stops, + = brighter print)
+//   lights     printer lights in points, 12 points = 1 stop (+ = more of that colour)
+//   pcon       print contrast multiplier       black  black density (-1 lifted .. +1 deeper)
+//   roll       highlight rolloff: + softer / longer highlights, - harder   psat   print saturation
+//   flash      print flash (milky blacks)      mono   black & white picture
+__DEVICE__ float3 df_print(float3 lin, int disp, int pid, float expo, float3 lights, float pcon, float black, float roll,
+                           float psat, float flash, int toning, float toneAmt, int mono) {
+    DFPrint P = df_print_stock(pid);
+    float e = _exp2f(expo);
+    float3 x = make_float3(lin.x * e * _exp2f(lights.x / 12.0f), lin.y * e * _exp2f(lights.y / 12.0f), lin.z * e * _exp2f(lights.z / 12.0f));
+    float3 c = P.c * pcon;
+    float toe = P.toe * _exp2f(black * 1.5f);
+    float white = P.white;
+    if (roll != 0.0f) {                     // shoulder: only exposures above mid grey are compressed / expanded
+        float k = roll > 0.0f ? 0.07f * roll : 0.06f * roll;
+        x = make_float3(df_print_roll(x.x, k), df_print_roll(x.y, k), df_print_roll(x.z, k));
+    }
+    float mid = _powf(P.mid / 100.0f, 2.4f);
+    float3 d;
+    if (mono != 0 || P.mono > 0.5f) {
+        float Y = df_tone_apply(_fmaxf(df_luma_dwg(x), 0.0f), (c.x + c.y + c.z) / 3.0f, mid, toe, white);
+        d = df_f3(Y);
+    } else {
+        d = make_float3(df_tone_apply(x.x, c.x, mid, toe, white), df_tone_apply(x.y, c.y, mid, toe, white),
+                        df_tone_apply(x.z, c.z, mid, toe, white));
+        float st = df_stops_from_lin(df_luma_dwg(x));
+        float ws = 1.0f - df_smooth(-4.0f, 0.0f, st), wh = df_smooth(0.0f, 4.0f, st);
+        d = make_float3(d.x * _exp2f(P.shT.x * ws + P.hiT.x * wh), d.y * _exp2f(P.shT.y * ws + P.hiT.y * wh),
+                        d.z * _exp2f(P.shT.z * ws + P.hiT.z * wh));
+        d = df_saturation(d, P.sat * psat);
+    }
+    d = d + (df_f3(1.0f) - d) * (0.006f * flash);
+    d = df_toning(d, toning, toneAmt);
+    return df_mul(df_dwg_to_display(disp), d);
+}
+
+// ---------------------------------------------------------------------------
+//  Film format (gauge): grain size and halation spread scale with the frame
+// ---------------------------------------------------------------------------
+#define DF_FORMAT_S8     0
+#define DF_FORMAT_16     1
+#define DF_FORMAT_S16    2
+#define DF_FORMAT_35     3
+#define DF_FORMAT_35FF   4
+#define DF_FORMAT_65     5
+#define DF_FORMAT_IMAX   6
+__DEVICE__ float df_format_width_mm(int f) {
+    if (f == DF_FORMAT_S8)   return 5.79f;
+    if (f == DF_FORMAT_16)   return 10.26f;
+    if (f == DF_FORMAT_S16)  return 12.52f;
+    if (f == DF_FORMAT_35FF) return 36.0f;
+    if (f == DF_FORMAT_65)   return 52.48f;
+    if (f == DF_FORMAT_IMAX) return 70.41f;
+    return 24.89f;                                   // Super 35
+}
+// grain size in pixels for a picture 'widthPx' wide
+__DEVICE__ float df_format_grain_px(int f, float grainUm, float widthPx) {
+    return df_clamp(grainUm * 0.001f * widthPx / df_format_width_mm(f), 0.5f, 12.0f);
+}
+// grain strength relative to 35mm (smaller film = more enlargement = more grain)
+__DEVICE__ float df_format_grain_gain(int f) { return _powf(24.89f / df_format_width_mm(f), 0.8f); }
+// halation spread relative to 35mm
+__DEVICE__ float df_format_halation_scale(int f) { return _powf(24.89f / df_format_width_mm(f), 0.6f); }
 
 // ---------------------------------------------------------------------------
 //  Inspector: false colour palettes

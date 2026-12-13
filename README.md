@@ -9,7 +9,20 @@
 | **DCTL** (`dctl/DaviFilm/`) | Resolve **Studio** | ทำงานบน GPU เร็วมาก, แก้โค้ดเองได้ |
 | **LUT .cube** (`luts/`) | ทุกเวอร์ชัน / ทุกโปรแกรม | เบาที่สุด (แต่ LUT ใส่ halation/grain ไม่ได้) |
 
-### ⭐ ใหม่ในเวอร์ชัน 1.1
+### ⭐ ใหม่ในเวอร์ชัน 1.2 (สำหรับ macOS)
+* **คลังฟิล์มแยกตามยี่ห้อ** ใน All-in-One: ฟิล์มกล้อง 42 ตัว (Kodak Vision3 / Portra / Ektar / Gold / Tri-X, Fujifilm Eterna / Pro 400H /
+  Velvia, CineStill, Lomography + LomoChrome, Ilford, Harman Phoenix) + 10 ตัวเดิม — [รายชื่อทั้งหมด](docs/FILM_STOCKS.md)
+* **การล้างฟิล์ม**: Push +1/+2/+3, Pull, Bleach Bypass, Silver Retention, Cross Process, Flashed
+* **Print** แยกกลุ่ม: Kodak 2383 / 2393, Fuji 3513 / 3521, B&W print, สแกน Frontier / Noritsu, กระดาษอัดรูป, ฉายสไลด์
+  ปรับได้ละเอียดขึ้น: Printer Lights R/G/B (หน่วย printer point), Print Exposure, Contrast, Black Density, Highlight Rolloff,
+  Saturation, Flash, Toning (Sepia / Selenium / Gold / Cyanotype), Print Strength
+* **เกรนตามขนาดฟิล์ม** (เลือกแทน slider): Super 8 · 16mm · Super 16 · 35mm · 35mm Stills · 65mm · IMAX — ขนาด/ความแรงตามฟิล์มจริง
+* **Look Preset 32 แบบ** ลุคหนังและฟิล์มยอดนิยม เลือกทีเดียวได้ทั้งชุด
+* **PowerGrade ใหม่** สำหรับ All-in-One + ตัวเลือก **Node Role** ตั้งโหนดให้ในคลิกเดียว ([คู่มือ](powergrade/README.md))
+* **แก้บั๊ก greyscale**: ฟิล์มขาวดำ / Monochrome / print ขาวดำ เป็นกลาง R = G = B จริงแล้ว (เดิมมีเกรนสีและสีปน)
+* **แก้ crash** ตอนเปิด timeline ที่ full resolution บน Mac (v1.1.1)
+
+### ⭐ เวอร์ชัน 1.1
 * **DaviFilm All-in-One** — ทุกเครื่องมือรวมอยู่ใน **ปลั๊กอินตัวเดียว** (ยกเว้น RapidGrade ที่ยังแยกไว้):
   Input · White Balance · Contrast · RGB Mixer · Color Separation · Tone · Film Stock · Halation · Bloom · Grain · Output
   · False color / Greyscale / Zebra / ดูผล Halation-Grain — แต่ละกลุ่มเปิดปิดได้ ([คู่มือ All-in-One](docs/ALL_IN_ONE.md))

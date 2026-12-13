@@ -3,6 +3,7 @@
 //   ofxtesthost list
 //   ofxtesthost render <pluginId> <in.pfm> <out.pfm> [frame] [name=value ...]
 #include <chrono>
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -86,9 +87,15 @@ int main(int argc, char** argv) {
   if (strcmp(argv[1], "render") || argc < 5) return 2;
   if (!readPFM(argv[3])) { fprintf(stderr, "cannot read %s\n", argv[3]); return 1; }
   double frame = argc > 5 ? atof(argv[5]) : 0.0;
+  // name=value sets a parameter; !name=value also tells the plug-in the user changed it
+  // (instance changed action), like picking a menu entry in the host UI
+  std::vector<std::string> userEdits;
   for (int i = 6; i < argc; i++) {
     std::string a(argv[i]); size_t e = a.find('=');
-    g_paramOverrides[a.substr(0, e)] = atof(a.substr(e + 1).c_str());
+    bool edit = a[0] == '!';
+    std::string name = a.substr(edit ? 1 : 0, e - (edit ? 1 : 0));
+    g_paramOverrides[name] = atof(a.substr(e + 1).c_str());
+    if (edit) userEdits.push_back(name);
   }
   OFX::Host::ImageEffect::ImageEffectPlugin* plugin = cache.getPluginById(argv[2]);
   if (!plugin) { fprintf(stderr, "plugin %s not found\n", argv[2]); return 1; }
@@ -98,6 +105,14 @@ int main(int argc, char** argv) {
   if (st != kOfxStatOK && st != kOfxStatReplyDefault) { fprintf(stderr, "createInstanceAction %d\n", st); return 1; }
   if (!inst->getClipPreferences()) { fprintf(stderr, "clip prefs failed\n"); return 1; }
   OfxPointD rs = {1.0, 1.0};
+  for (const std::string& name : userEdits) {
+    inst->beginInstanceChangedAction(kOfxChangeUserEdited);
+    inst->paramInstanceChangedAction(name, kOfxChangeUserEdited, frame, rs);
+    inst->endInstanceChangedAction(kOfxChangeUserEdited);
+  }
+  // DF_DUMP_PARAMS=1: print every parameter value after the edits (to check presets)
+  if (getenv("DF_DUMP_PARAMS"))
+    for (auto& kv : g_paramOverrides) printf("PARAM %s %g\n", kv.first.c_str(), kv.second);
   OfxRectI rw = {0, 0, TestImageStore::w, TestImageStore::h};
   OfxRectD roi = {0, 0, (double)TestImageStore::w, (double)TestImageStore::h};
   // DF_BENCH_FRAMES=N renders N frames (frame, frame+1, ...) and prints the timing
