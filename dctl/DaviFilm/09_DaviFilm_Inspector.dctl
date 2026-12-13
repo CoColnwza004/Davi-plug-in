@@ -1,0 +1,34 @@
+// =============================================================================
+//  DaviFilm 09 - INSPECTOR   (false colour / greyscale / zebra / clipping)
+//  Put it as the LAST node (after 08 Output).  Turn the node off before render!
+//  Source = "Display" when placed after the Output node,
+//           "DaVinci Intermediate" when placed before it (log working space).
+// =============================================================================
+DEFINE_UI_PARAMS(uiMode, View, DCTLUI_COMBO_BOX, 1, { IV_OFF, IV_FCIRE, IV_FCSTOP, IV_GREY, IV_ZONES, IV_ZEBRA, IV_CLIP, IV_R, IV_G, IV_B, IV_SAT }, { Off, False Color IRE, False Color Stops, Greyscale Luma, Greyscale Zones, Zebra, Clipping Check, Red Channel, Green Channel, Blue Channel, Saturation Map })
+DEFINE_UI_PARAMS(uiSource, Source Signal, DCTLUI_COMBO_BOX, 0, { SRC_DISPLAY, SRC_DI }, { Display Rec.709, DaVinci Intermediate })
+DEFINE_UI_PARAMS(uiLegend, Show Legend, DCTLUI_CHECK_BOX, 1)
+DEFINE_UI_PARAMS(uiZhi, Zebra High IRE, DCTLUI_SLIDER_FLOAT, 95.0, 50.0, 100.0, 0.5)
+DEFINE_UI_PARAMS(uiZlo, Zebra Low IRE, DCTLUI_SLIDER_FLOAT, 3.0, 0.0, 20.0, 0.5)
+DEFINE_UI_PARAMS(uiSplit, Split Original, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.001)
+
+#include "DaviFilm_Core.h"
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+    float3 src = make_float3(p_R, p_G, p_B);
+    if ((float)p_X < uiSplit * (float)p_Width) return src;
+    float3 v;
+    float stops;
+    if (uiSource == SRC_DI) {
+        float3 lin = df_di_decode3(src);
+        v = df_output(lin, DF_DISP_REC709_G24, DF_CURVE_FILMIC, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
+        stops = df_stops_from_di(df_di_encode(_fmaxf(df_luma_dwg(lin), 0.0f)));
+    } else {
+        v = src;
+        float y = df_display_decode(df_luma_709(src), DF_DISP_REC709_G24);
+        float x = df_tone_inverse(y, DF_TONE_C, DF_TONE_MID, DF_TONE_TOE, DF_TONE_WHITE);
+        stops = _log2f(_fmaxf(x, 1.0e-5f) / DF_MID_GREY);
+    }
+    if (uiMode == IV_OFF) return src;
+    return df_inspect(v, stops, uiMode, p_X, p_Y, p_Width, p_Height, uiZhi, uiZlo, uiLegend);
+}

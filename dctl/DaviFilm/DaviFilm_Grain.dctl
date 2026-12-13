@@ -1,0 +1,35 @@
+// =============================================================================
+//  DaviFilm GRAIN  (stand-alone film grain)             (in/out: DWG / DI)
+//  Exposure dependent grain (strongest in the mid-shadows like a print).
+//  Keyframe "Seed" (e.g. 0 -> 10000 over the clip) for moving grain.
+// =============================================================================
+DEFINE_UI_PARAMS(uiAmt, Grain Amount, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(uiSize, Grain Size, DCTLUI_SLIDER_FLOAT, 1.4, 0.5, 6.0, 0.01)
+DEFINE_UI_PARAMS(uiChroma, Grain Color, DCTLUI_SLIDER_FLOAT, 0.3, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiShadow, Shadow Bias, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiSeed, Seed, DCTLUI_SLIDER_INT, 0, 0, 10000, 1)
+DEFINE_UI_PARAMS(uiView, View, DCTLUI_COMBO_BOX, 0, { GV_FINAL, GV_SPLIT, GV_ONLY, GV_CARD }, { Final, Split Before-After, Grain Only, Grain Test Card })
+DEFINE_UI_PARAMS(uiSplit, Split Position, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 1.0, 0.001)
+DEFINE_UI_PARAMS(uiBoost, View Boost, DCTLUI_SLIDER_FLOAT, 2.0, 1.0, 10.0, 0.1)
+
+#include "DaviFilm_Core.h"
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+    float3 src = make_float3(p_R, p_G, p_B);
+    if (uiView == GV_CARD) {
+        float u = ((float)p_X + 0.5f) / (float)p_Width;
+        float st;
+        if (p_Y < p_Height / 2) st = (u < 0.333f) ? -3.0f : ((u < 0.666f) ? 0.0f : 3.0f);
+        else st = u * 12.0f - 6.0f;
+        src = df_f3(df_di_from_stops(st));
+    }
+    float3 g = df_grain(src, (float)p_X, (float)p_Y, uiAmt, uiSize, uiChroma, uiShadow, uiSeed);
+    if (uiView == GV_ONLY) return df_f3(DF_DI_MID) + g * uiBoost;
+    if (uiView == GV_SPLIT) {
+        int sx = (int)(uiSplit * (float)p_Width);
+        if (p_X == sx || p_X == sx + 1) return df_f3(0.75f);
+        if (p_X < sx) return src;
+    }
+    return src + g;
+}

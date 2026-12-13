@@ -1,0 +1,23 @@
+// =============================================================================
+//  DaviFilm 08 - OUTPUT  (DWG / DI  ->  display)       "log -> normal colour"
+//  Filmic tone mapping + gamut mapping + display encoding.
+//  Last colour node of the PowerGrade.  Timeline colour space should be
+//  Rec.709 Gamma 2.4 (or match the Display choice below).
+// =============================================================================
+DEFINE_UI_PARAMS(uiDisplay, Display, DCTLUI_COMBO_BOX, 0, { DS_709, DS_SRGB, DS_70922, DS_P3, DS_DP3, DS_2020 }, { Rec.709 Gamma 2.4, sRGB, Rec.709 Gamma 2.2, P3-D65 Gamma 2.6, Display P3, Rec.2020 Gamma 2.4 })
+DEFINE_UI_PARAMS(uiCurve, Tone Curve, DCTLUI_COMBO_BOX, 0, { TC_FILMIC, TC_SOFT, TC_CONTRAST, TC_WARM, TC_COOL, TC_CLIP }, { Filmic Neutral, Print Soft, Print Contrast, Print Warm Cine, Print Cool Cine, Linear Clip })
+DEFINE_UI_PARAMS(uiContrast, Contrast, DCTLUI_SLIDER_FLOAT, 1.0, 0.6, 1.6, 0.001)
+DEFINE_UI_PARAMS(uiMidpct, Mid Grey Level, DCTLUI_SLIDER_FLOAT, 42.0, 25.0, 60.0, 0.1)
+DEFINE_UI_PARAMS(uiToe, Black Toe, DCTLUI_SLIDER_FLOAT, 0.008, 0.0, 0.05, 0.0005)
+DEFINE_UI_PARAMS(uiWhite, White Point Stops, DCTLUI_SLIDER_FLOAT, 6.5, 3.0, 10.0, 0.05)
+DEFINE_UI_PARAMS(uiSat, Saturation, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiHuep, Hue Preserve, DCTLUI_SLIDER_FLOAT, 0.25, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiGamut, Gamut Compress, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+
+#include "DaviFilm_Core.h"
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+    float3 lin = df_di_decode3(make_float3(p_R, p_G, p_B));
+    return df_output(lin, uiDisplay, uiCurve, uiContrast, uiMidpct, uiToe, uiWhite, uiSat, uiHuep, uiGamut);
+}

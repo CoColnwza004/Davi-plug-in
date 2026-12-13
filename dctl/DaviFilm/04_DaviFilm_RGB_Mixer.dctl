@@ -1,0 +1,43 @@
+// =============================================================================
+//  DaviFilm 04 - RGB MIXER / CHANNEL SEPARATION   (in/out: DWG / DI)
+//  Channel mixer in linear light + per-channel offset, gain and contrast.
+//  "View Channel" shows one channel as greyscale to judge separation.
+// =============================================================================
+DEFINE_UI_PARAMS(uiRr, Red from Red, DCTLUI_SLIDER_FLOAT, 1.0, -1.0, 2.0, 0.001)
+DEFINE_UI_PARAMS(uiRg, Red from Green, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 2.0, 0.001)
+DEFINE_UI_PARAMS(uiRb, Red from Blue, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 2.0, 0.001)
+DEFINE_UI_PARAMS(uiGr, Green from Red, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 2.0, 0.001)
+DEFINE_UI_PARAMS(uiGg, Green from Green, DCTLUI_SLIDER_FLOAT, 1.0, -1.0, 2.0, 0.001)
+DEFINE_UI_PARAMS(uiGb, Green from Blue, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 2.0, 0.001)
+DEFINE_UI_PARAMS(uiBr, Blue from Red, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 2.0, 0.001)
+DEFINE_UI_PARAMS(uiBg, Blue from Green, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 2.0, 0.001)
+DEFINE_UI_PARAMS(uiBb, Blue from Blue, DCTLUI_SLIDER_FLOAT, 1.0, -1.0, 2.0, 0.001)
+DEFINE_UI_PARAMS(uiPreserve, Preserve Brightness, DCTLUI_CHECK_BOX, 1)
+DEFINE_UI_PARAMS(uiOffR, Red Offset, DCTLUI_SLIDER_FLOAT, 0.0, -0.1, 0.1, 0.0005)
+DEFINE_UI_PARAMS(uiOffG, Green Offset, DCTLUI_SLIDER_FLOAT, 0.0, -0.1, 0.1, 0.0005)
+DEFINE_UI_PARAMS(uiOffB, Blue Offset, DCTLUI_SLIDER_FLOAT, 0.0, -0.1, 0.1, 0.0005)
+DEFINE_UI_PARAMS(uiConR, Red Contrast, DCTLUI_SLIDER_FLOAT, 1.0, 0.5, 1.5, 0.001)
+DEFINE_UI_PARAMS(uiConG, Green Contrast, DCTLUI_SLIDER_FLOAT, 1.0, 0.5, 1.5, 0.001)
+DEFINE_UI_PARAMS(uiConB, Blue Contrast, DCTLUI_SLIDER_FLOAT, 1.0, 0.5, 1.5, 0.001)
+DEFINE_UI_PARAMS(uiMono, Monochrome, DCTLUI_CHECK_BOX, 0)
+DEFINE_UI_PARAMS(uiView, View Channel, DCTLUI_COMBO_BOX, 0, { VC_ALL, VC_R, VC_G, VC_B }, { All Channels, Red Only, Green Only, Blue Only })
+
+#include "DaviFilm_Core.h"
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+    float3 lin = df_di_decode3(make_float3(p_R, p_G, p_B));
+    lin = df_rgb_mixer(lin, make_float3(uiRr, uiRg, uiRb), make_float3(uiGr, uiGg, uiGb), make_float3(uiBr, uiBg, uiBb), uiPreserve);
+    float3 di = df_di_encode3(lin);
+    di = make_float3(DF_DI_MID + (di.x - DF_DI_MID) * uiConR + uiOffR,
+                     DF_DI_MID + (di.y - DF_DI_MID) * uiConG + uiOffG,
+                     DF_DI_MID + (di.z - DF_DI_MID) * uiConB + uiOffB);
+    if (uiMono != 0) {
+        float m = df_di_encode(_fmaxf(df_luma_dwg(df_di_decode3(di)), 0.0f));
+        di = df_f3(m);
+    }
+    if (uiView == VC_R) return df_f3(di.x);
+    if (uiView == VC_G) return df_f3(di.y);
+    if (uiView == VC_B) return df_f3(di.z);
+    return di;
+}

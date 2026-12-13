@@ -1,0 +1,110 @@
+// =============================================================================
+//  DaviFilm RAPID GRADE  -  one node:  Camera Log  ->  film look  ->  display
+//  Everything of the PowerGrade in a single node for fast grading.
+//  Input = camera log (set the clip / timeline to "no conversion"),
+//  Output = display (Rec.709 gamma 2.4 by default).
+// =============================================================================
+DEFINE_UI_PARAMS(uiCam, Camera Log, DCTLUI_COMBO_BOX, 1, { RC_DI, RC_LOGC3, RC_LOGC4, RC_SLOG3C, RC_SLOG3, RC_VLOG, RC_CLOG3, RC_FLOG, RC_FLOG2, RC_APPLE, RC_NLOG, RC_BMD5, RC_RED, RC_709 }, { DaVinci Intermediate - DWG, ARRI LogC3 - AWG3, ARRI LogC4 - AWG4, Sony S-Log3 - S-Gamut3.Cine, Sony S-Log3 - S-Gamut3, Panasonic V-Log - V-Gamut, Canon Log3 - Cinema Gamut, Fujifilm F-Log - F-Gamut, Fujifilm F-Log2 - F-Gamut, Apple Log - Rec.2020, Nikon N-Log - Rec.2020, Blackmagic Film Gen5, RED Log3G10 - RWG, Rec.709 - Video })
+DEFINE_UI_PARAMS(uiExposure, Exposure Stops, DCTLUI_SLIDER_FLOAT, 0.0, -4.0, 4.0, 0.01)
+DEFINE_UI_PARAMS(uiTemp, Temperature Warm, DCTLUI_SLIDER_FLOAT, 0.0, -100.0, 100.0, 0.5)
+DEFINE_UI_PARAMS(uiTint, Tint Magenta, DCTLUI_SLIDER_FLOAT, 0.0, -100.0, 100.0, 0.5)
+DEFINE_UI_PARAMS(uiContrast, Contrast, DCTLUI_SLIDER_FLOAT, 1.0, 0.5, 2.0, 0.001)
+DEFINE_UI_PARAMS(uiShadows, Shadows Stops, DCTLUI_SLIDER_FLOAT, 0.0, -2.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiHighlights, Highlights Stops, DCTLUI_SLIDER_FLOAT, 0.0, -2.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiSat, Saturation, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiStock, Film Stock, DCTLUI_COMBO_BOX, 1, { RS_NEUTRAL, RS_D250, RS_T500, RS_P400, RS_G200, RS_S100, RS_N800, RS_BLEACH, RS_XPRO, RS_BW400 }, { Clean Neutral, DV-250D Daylight, DV-500T Tungsten Cine, DV-400 Portrait, DV-200 Golden, DV-100 Slide, DV-800 Night, Bleach Bypass, Cross Process, DV-400 Mono BW })
+DEFINE_UI_PARAMS(uiStrength, Look Strength, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiHalAmt, Halation Amount, DCTLUI_SLIDER_FLOAT, 0.35, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiHalRad, Halation Radius, DCTLUI_SLIDER_FLOAT, 1.2, 0.1, 5.0, 0.01)
+DEFINE_UI_PARAMS(uiGrainAmt, Grain Amount, DCTLUI_SLIDER_FLOAT, 0.35, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiGrainSize, Grain Size, DCTLUI_SLIDER_FLOAT, 1.4, 0.5, 6.0, 0.01)
+DEFINE_UI_PARAMS(uiSeed, Grain Seed, DCTLUI_SLIDER_INT, 0, 0, 10000, 1)
+DEFINE_UI_PARAMS(uiDisplay, Display, DCTLUI_COMBO_BOX, 0, { RD_709, RD_SRGB, RD_70922, RD_P3, RD_DP3, RD_2020 }, { Rec.709 Gamma 2.4, sRGB, Rec.709 Gamma 2.2, P3-D65 Gamma 2.6, Display P3, Rec.2020 Gamma 2.4 })
+DEFINE_UI_PARAMS(uiCurve, Print Curve, DCTLUI_COMBO_BOX, 0, { RT_FILMIC, RT_SOFT, RT_CONTRAST, RT_WARM, RT_COOL, RT_CLIP }, { Filmic Neutral, Print Soft, Print Contrast, Print Warm Cine, Print Cool Cine, Linear Clip })
+DEFINE_UI_PARAMS(uiView, View, DCTLUI_COMBO_BOX, 0, { RV_FINAL, RV_SPLIT, RV_HALO, RV_GRAIN, RV_FCIRE, RV_FCSTOP, RV_GREY, RV_ZEBRA }, { Final, Split Before-After, Halation Only, Grain Only, False Color IRE, False Color Stops, Greyscale, Zebra })
+DEFINE_UI_PARAMS(uiSplit, Split Position, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 1.0, 0.001)
+
+#include "DaviFilm_Core.h"
+
+typedef struct {
+    int cam; float expo, temp, tint, contrast, shadows, highlights, sat;
+    int stock; float strength;
+    int halOn; float halAmt, halRad;
+    int bloomOn; float bloomRad;
+    float grainAmt, grainSize; int seed;
+    int display, curve, view; float split;
+} DFXP;
+
+__DEVICE__ DFXP dfx_make(int cam, float expoStops, float temp, float tint, float contrast, float shadows, float highlights, float sat,
+                         int stock, float strength, float halAmt, float halRad, float grainAmt, float grainSize, int seed,
+                         int display, int curve, int view, float split)
+{
+    DFXP P;
+    P.cam = cam; P.expo = _exp2f(expoStops); P.temp = temp; P.tint = tint; P.contrast = contrast;
+    P.shadows = shadows; P.highlights = highlights; P.sat = sat; P.stock = stock; P.strength = strength;
+    P.halAmt = halAmt; P.halRad = halRad; P.halOn = (halAmt > 0.0f) ? 1 : 0;
+    P.bloomOn = 0; P.bloomRad = 1.0f;
+    P.grainAmt = grainAmt; P.grainSize = grainSize; P.seed = seed;
+    P.display = display; P.curve = curve; P.view = view; P.split = split;
+    return P;
+}
+#define DFX_PARAMS dfx_make(uiCam, uiExposure, uiTemp, uiTint, uiContrast, uiShadows, uiHighlights, uiSat, uiStock, uiStrength, \
+                            uiHalAmt, uiHalRad, uiGrainAmt, uiGrainSize, uiSeed, uiDisplay, uiCurve, uiView, uiSplit)
+
+// halation energy from a neighbouring camera pixel (white balance skipped for speed)
+__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy(df_camera_to_lin_dwg(s, P.cam) * P.expo, 2.0f); }
+__DEVICE__ float3 dfx_bloom_energy(DFXP P, float3 s) { return df_f3(0.0f); }
+
+__DEVICE__ float3 dfx_finish(DFXP P, float3 cam, float halo, float3 bloom, int x, int y, int w, int h)
+{
+    float3 lin = df_white_balance(df_camera_to_lin_dwg(cam, P.cam) * P.expo, P.temp, P.tint);
+    float3 haloC = df_halation_tint(12.0f, 1.0f) * (halo * P.halAmt);
+    // log contrast + saturation
+    float3 di = df_contrast(df_di_encode3(lin), P.contrast, DF_DI_MID, P.shadows, P.highlights, 0.0f, 0.0f, 0);
+    lin = df_saturation(df_di_decode3(di), P.sat);
+    // film + grain
+    float3 fdi = df_di_encode3(df_film_look(lin + haloC, P.stock, P.strength, 1.0f, 1.0f, 0.0f));
+    float3 g = df_grain(fdi, (float)x, (float)y, P.grainAmt, P.grainSize, 0.3f, 0.0f, P.seed);
+    fdi = fdi + g;
+    float3 disp = df_output(df_di_decode3(fdi), P.display, P.curve, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
+
+    if (P.view == 1) {
+        int sx = (int)(P.split * (float)w);
+        if (x == sx || x == sx + 1) return df_f3(0.75f);
+        return (x < sx) ? cam : disp;
+    }
+    if (P.view == 2) return df_output(haloC * 2.0f, P.display, DF_CURVE_FILMIC, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
+    if (P.view == 3) return df_output(df_di_decode3(df_f3(DF_DI_MID) + g * 2.0f), P.display, DF_CURVE_FILMIC, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
+    if (P.view >= 4) {
+        int m = DF_INS_FC_IRE;
+        if (P.view == 5) m = DF_INS_FC_STOPS;
+        if (P.view == 6) m = DF_INS_GREY;
+        if (P.view == 7) m = DF_INS_ZEBRA;
+        float st = df_stops_from_di(df_di_encode(_fmaxf(df_luma_dwg(df_di_decode3(fdi)), 0.0f)));
+        return df_inspect(disp, st, m, x, y, w, h, 95.0f, 3.0f, 1);
+    }
+    return disp;
+}
+
+#define DF_HAL_TAPS 48
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB)
+{
+    DFXP P = DFX_PARAMS;
+    float3 src = make_float3(_tex2D(p_TexR, p_X, p_Y), _tex2D(p_TexG, p_X, p_Y), _tex2D(p_TexB, p_X, p_Y));
+    float halo = 0.0f;
+    if (P.halOn != 0) {
+        float rot = 6.2831853f * df_fract(52.9829189f * df_fract(0.06711056f * (float)p_X + 0.00583715f * (float)p_Y));
+        float wsum = 0.0f, rad = P.halRad * 0.01f * (float)p_Width;
+        for (int i = 0; i < DF_HAL_TAPS; i++) {
+            float2 o = df_spiral_offset(i, DF_HAL_TAPS, rad, rot);
+            int sx = (int)df_clamp((float)p_X + o.x, 0.0f, (float)(p_Width - 1));
+            int sy = (int)df_clamp((float)p_Y + o.y, 0.0f, (float)(p_Height - 1));
+            float w = df_spiral_weight(i, DF_HAL_TAPS);
+            halo = halo + w * dfx_halo_energy(P, make_float3(_tex2D(p_TexR, sx, sy), _tex2D(p_TexG, sx, sy), _tex2D(p_TexB, sx, sy)));
+            wsum = wsum + w;
+        }
+        halo = halo / wsum;
+    }
+    return dfx_finish(P, src, halo, df_f3(0.0f), p_X, p_Y, p_Width, p_Height);
+}

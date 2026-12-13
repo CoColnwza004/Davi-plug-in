@@ -1,0 +1,5 @@
+luts/**/*.cube
+__pycache__/
+*.pyc
+build/
+/docs/images/_tmp/

@@ -1,0 +1,137 @@
+// =============================================================================
+//  DaviFilm 07 - FILM LOOK   (stock + halation + bloom + grain)  (DWG / DI)
+//  Film negative emulation in the scene-referred working space.  The "View"
+//  menu shows what each effect does to the picture:
+//    Split Before-After, Halation Only, Bloom Only, Grain Only,
+//    Grain Test Card, Difference, Halation Mask, Look Without Effects.
+//  Tip: DCTL has no frame counter -> keyframe "Grain Seed" for moving grain,
+//  or use the OFX plug-in, which animates grain automatically.
+// =============================================================================
+DEFINE_UI_PARAMS(uiStock, Film Stock, DCTLUI_COMBO_BOX, 1, { FS_NEUTRAL, FS_D250, FS_T500, FS_P400, FS_G200, FS_S100, FS_N800, FS_BLEACH, FS_XPRO, FS_BW400 }, { Clean Neutral, DV-250D Daylight, DV-500T Tungsten Cine, DV-400 Portrait, DV-200 Golden, DV-100 Slide, DV-800 Night, Bleach Bypass, Cross Process, DV-400 Mono BW })
+DEFINE_UI_PARAMS(uiStrength, Look Strength, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiExposure, Film Exposure, DCTLUI_SLIDER_FLOAT, 0.0, -3.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(uiContrast, Film Contrast, DCTLUI_SLIDER_FLOAT, 1.0, 0.5, 1.5, 0.01)
+DEFINE_UI_PARAMS(uiSat, Film Saturation, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiWarmth, Printer Warmth, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiHalAmt, Halation Amount, DCTLUI_SLIDER_FLOAT, 0.35, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiHalRad, Halation Radius, DCTLUI_SLIDER_FLOAT, 1.2, 0.1, 5.0, 0.01)
+DEFINE_UI_PARAMS(uiHalThr, Halation Threshold Stops, DCTLUI_SLIDER_FLOAT, 2.0, -1.0, 6.0, 0.05)
+DEFINE_UI_PARAMS(uiHalHue, Halation Hue, DCTLUI_SLIDER_FLOAT, 12.0, -30.0, 60.0, 0.5)
+DEFINE_UI_PARAMS(uiBloomAmt, Bloom Amount, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiBloomRad, Bloom Radius, DCTLUI_SLIDER_FLOAT, 3.0, 0.2, 10.0, 0.01)
+DEFINE_UI_PARAMS(uiBloomThr, Bloom Threshold Stops, DCTLUI_SLIDER_FLOAT, 2.5, -1.0, 6.0, 0.05)
+DEFINE_UI_PARAMS(uiGrainAmt, Grain Amount, DCTLUI_SLIDER_FLOAT, 0.35, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiGrainSize, Grain Size, DCTLUI_SLIDER_FLOAT, 1.4, 0.5, 6.0, 0.01)
+DEFINE_UI_PARAMS(uiGrainChroma, Grain Color, DCTLUI_SLIDER_FLOAT, 0.3, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiGrainShadow, Grain Shadow Bias, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiSeed, Grain Seed, DCTLUI_SLIDER_INT, 0, 0, 10000, 1)
+DEFINE_UI_PARAMS(uiView, View, DCTLUI_COMBO_BOX, 0, { FV_FINAL, FV_SPLIT, FV_HALO, FV_BLOOM, FV_GRAIN, FV_CARD, FV_DIFF, FV_MASK, FV_NOFX }, { Final, Split Before-After, Halation Only, Bloom Only, Grain Only, Grain Test Card, Difference, Halation Mask, Look Without Effects })
+DEFINE_UI_PARAMS(uiSplit, Split Position, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 1.0, 0.001)
+DEFINE_UI_PARAMS(uiBoost, View Boost, DCTLUI_SLIDER_FLOAT, 2.0, 1.0, 10.0, 0.1)
+
+#include "DaviFilm_Core.h"
+
+// ---- parameters bundled so helper functions can use them ---------------------
+typedef struct {
+    int stock; float strength, expo, contrast, sat, warmth;
+    int halOn; float halAmt, halRad, halThr, halHue;
+    int bloomOn; float bloomAmt, bloomRad, bloomThr;
+    float grainAmt, grainSize, grainChroma, grainShadow; int seed;
+    int view; float split, boost;
+} DFXP;
+
+__DEVICE__ DFXP dfx_make(int stock, float strength, float expoStops, float contrast, float sat, float warmth,
+                         float halAmt, float halRad, float halThr, float halHue,
+                         float bloomAmt, float bloomRad, float bloomThr,
+                         float grainAmt, float grainSize, float grainChroma, float grainShadow, int seed,
+                         int view, float split, float boost)
+{
+    DFXP P;
+    P.stock = stock; P.strength = strength; P.expo = _exp2f(expoStops); P.contrast = contrast; P.sat = sat; P.warmth = warmth;
+    P.halAmt = halAmt; P.halRad = halRad; P.halThr = halThr; P.halHue = halHue;
+    P.bloomAmt = bloomAmt; P.bloomRad = bloomRad; P.bloomThr = bloomThr;
+    P.grainAmt = grainAmt; P.grainSize = grainSize; P.grainChroma = grainChroma; P.grainShadow = grainShadow; P.seed = seed;
+    P.view = view; P.split = split; P.boost = boost;
+    P.halOn = (halAmt > 0.0f || view == 7) ? 1 : 0;
+    P.bloomOn = (bloomAmt > 0.0f) ? 1 : 0;
+    if (view == 5) { P.halOn = 0; P.bloomOn = 0; }
+    return P;
+}
+#define DFX_PARAMS dfx_make(uiStock, uiStrength, uiExposure, uiContrast, uiSat, uiWarmth, uiHalAmt, uiHalRad, uiHalThr, uiHalHue, \
+                            uiBloomAmt, uiBloomRad, uiBloomThr, uiGrainAmt, uiGrainSize, uiGrainChroma, uiGrainShadow, uiSeed, uiView, uiSplit, uiBoost)
+
+// bright energy of one (neighbouring) source pixel
+__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy(df_di_decode3(s) * P.expo, P.halThr); }
+__DEVICE__ float3 dfx_bloom_energy(DFXP P, float3 s) { return df_bloom_energy(df_di_decode3(s) * P.expo, P.bloomThr); }
+
+// everything after the blur: film, grain and the analysis views
+__DEVICE__ float3 dfx_finish(DFXP P, float3 srcDI, float halo, float3 bloom, int x, int y, int w, int h)
+{
+    if (P.view == 5) {                                   // grain test card
+        float u = ((float)x + 0.5f) / (float)w;
+        float st;
+        if (y < h / 2) st = (u < 0.333f) ? -3.0f : ((u < 0.666f) ? 0.0f : 3.0f);
+        else st = u * 12.0f - 6.0f;
+        float3 c = df_f3(df_di_from_stops(st));
+        return c + df_grain(c, (float)x, (float)y, P.grainAmt * P.boost * 0.5f, P.grainSize, P.grainChroma, P.grainShadow, P.seed);
+    }
+    float3 haloC = df_halation_tint(P.halHue, 1.0f) * (halo * P.halAmt);
+    float3 bloomC = bloom * P.bloomAmt;
+    float3 lin = df_di_decode3(srcDI) * P.expo;
+    float3 film = df_film_look(lin + haloC + bloomC, P.stock, P.strength, P.contrast, P.sat, P.warmth);
+    float3 filmNoFx = film;                              // only needed by the comparison views
+    if (P.view == 6 || P.view == 8) filmNoFx = df_film_look(lin, P.stock, P.strength, P.contrast, P.sat, P.warmth);
+    float3 di = df_di_encode3(film);
+    float3 grain = df_grain(di, (float)x, (float)y, P.grainAmt, P.grainSize, P.grainChroma, P.grainShadow, P.seed);
+    float3 outDI = di + grain;
+
+    if (P.view == 1) {                                   // split before / after
+        int sx = (int)(P.split * (float)w);
+        if (x == sx || x == sx + 1) return df_f3(0.75f);
+        return (x < sx) ? srcDI : outDI;
+    }
+    if (P.view == 2) return df_di_encode3(haloC * P.boost);              // halation only
+    if (P.view == 3) return df_di_encode3(bloomC * P.boost);             // bloom only
+    if (P.view == 4) return df_f3(DF_DI_MID) + grain * P.boost;          // grain only
+    if (P.view == 6) return df_f3(DF_DI_MID) + (outDI - df_di_encode3(filmNoFx)) * P.boost;   // difference
+    if (P.view == 7) return df_di_encode3(df_f3(df_halation_energy(lin, P.halThr) * P.boost)); // mask
+    if (P.view == 8) return df_di_encode3(filmNoFx);                     // look without effects
+    return outDI;
+}
+
+#define DF_HAL_TAPS   48
+#define DF_BLOOM_TAPS 32
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB)
+{
+    DFXP P = DFX_PARAMS;
+    float3 src = make_float3(_tex2D(p_TexR, p_X, p_Y), _tex2D(p_TexG, p_X, p_Y), _tex2D(p_TexB, p_X, p_Y));
+    float rot = 6.2831853f * df_fract(52.9829189f * df_fract(0.06711056f * (float)p_X + 0.00583715f * (float)p_Y));
+    float halo = 0.0f;
+    float3 bloom = df_f3(0.0f);
+    if (P.halOn != 0) {
+        float wsum = 0.0f, rad = P.halRad * 0.01f * (float)p_Width;
+        for (int i = 0; i < DF_HAL_TAPS; i++) {
+            float2 o = df_spiral_offset(i, DF_HAL_TAPS, rad, rot);
+            int sx = (int)df_clamp((float)p_X + o.x, 0.0f, (float)(p_Width - 1));
+            int sy = (int)df_clamp((float)p_Y + o.y, 0.0f, (float)(p_Height - 1));
+            float w = df_spiral_weight(i, DF_HAL_TAPS);
+            halo = halo + w * dfx_halo_energy(P, make_float3(_tex2D(p_TexR, sx, sy), _tex2D(p_TexG, sx, sy), _tex2D(p_TexB, sx, sy)));
+            wsum = wsum + w;
+        }
+        halo = halo / wsum;
+    }
+    if (P.bloomOn != 0) {
+        float wsum = 0.0f, rad = P.bloomRad * 0.01f * (float)p_Width;
+        for (int i = 0; i < DF_BLOOM_TAPS; i++) {
+            float2 o = df_spiral_offset(i, DF_BLOOM_TAPS, rad, rot + 1.3f);
+            int sx = (int)df_clamp((float)p_X + o.x, 0.0f, (float)(p_Width - 1));
+            int sy = (int)df_clamp((float)p_Y + o.y, 0.0f, (float)(p_Height - 1));
+            float w = df_spiral_weight(i, DF_BLOOM_TAPS);
+            bloom = bloom + dfx_bloom_energy(P, make_float3(_tex2D(p_TexR, sx, sy), _tex2D(p_TexG, sx, sy), _tex2D(p_TexB, sx, sy))) * w;
+            wsum = wsum + w;
+        }
+        bloom = bloom / wsum;
+    }
+    return dfx_finish(P, src, halo, bloom, p_X, p_Y, p_Width, p_Height);
+}

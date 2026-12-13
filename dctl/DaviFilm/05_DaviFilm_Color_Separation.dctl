@@ -1,0 +1,33 @@
+// =============================================================================
+//  DaviFilm 05 - COLOR SEPARATION (6 vectors)     (in/out: DWG / DI)
+//  Hue / Saturation / Luminance per colour band:
+//  Red, Yellow (skin), Green, Cyan, Blue, Magenta.   Lum is in stops.
+// =============================================================================
+DEFINE_UI_PARAMS(uiRH, Red Hue, DCTLUI_SLIDER_FLOAT, 0.0, -30.0, 30.0, 0.1)
+DEFINE_UI_PARAMS(uiRS, Red Sat, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiRL, Red Lum, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiYH, Yellow Skin Hue, DCTLUI_SLIDER_FLOAT, 0.0, -30.0, 30.0, 0.1)
+DEFINE_UI_PARAMS(uiYS, Yellow Skin Sat, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiYL, Yellow Skin Lum, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiGH, Green Hue, DCTLUI_SLIDER_FLOAT, 0.0, -30.0, 30.0, 0.1)
+DEFINE_UI_PARAMS(uiGS, Green Sat, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiGL, Green Lum, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiCH, Cyan Hue, DCTLUI_SLIDER_FLOAT, 0.0, -30.0, 30.0, 0.1)
+DEFINE_UI_PARAMS(uiCS, Cyan Sat, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiCL, Cyan Lum, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiBH, Blue Hue, DCTLUI_SLIDER_FLOAT, 0.0, -30.0, 30.0, 0.1)
+DEFINE_UI_PARAMS(uiBS, Blue Sat, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiBL, Blue Lum, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiMH, Magenta Hue, DCTLUI_SLIDER_FLOAT, 0.0, -30.0, 30.0, 0.1)
+DEFINE_UI_PARAMS(uiMS, Magenta Sat, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiML, Magenta Lum, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiGsat, Global Saturation, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 2.0, 0.01)
+
+#include "DaviFilm_Core.h"
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+    return df_color_separation(make_float3(p_R, p_G, p_B),
+        make_float3(uiRH, uiRS, uiRL), make_float3(uiYH, uiYS, uiYL), make_float3(uiGH, uiGS, uiGL),
+        make_float3(uiCH, uiCS, uiCL), make_float3(uiBH, uiBS, uiBL), make_float3(uiMH, uiMS, uiML), uiGsat);
+}

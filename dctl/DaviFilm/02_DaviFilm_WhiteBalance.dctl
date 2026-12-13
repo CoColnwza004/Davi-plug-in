@@ -1,0 +1,21 @@
+// =============================================================================
+//  DaviFilm 02 - WHITE BALANCE + EXPOSURE      (in/out: DWG / DI)
+//  Physically based white balance (CAT02 chromatic adaptation along the
+//  Planckian locus) applied in scene linear light.
+// =============================================================================
+DEFINE_UI_PARAMS(uiExposure, Exposure Stops, DCTLUI_SLIDER_FLOAT, 0.0, -4.0, 4.0, 0.01)
+DEFINE_UI_PARAMS(uiTemp, Temperature Warm, DCTLUI_SLIDER_FLOAT, 0.0, -100.0, 100.0, 0.5)
+DEFINE_UI_PARAMS(uiTint, Tint Magenta, DCTLUI_SLIDER_FLOAT, 0.0, -100.0, 100.0, 0.5)
+DEFINE_UI_PARAMS(uiGainR, Red Gain, DCTLUI_SLIDER_FLOAT, 1.0, 0.5, 1.5, 0.001)
+DEFINE_UI_PARAMS(uiGainG, Green Gain, DCTLUI_SLIDER_FLOAT, 1.0, 0.5, 1.5, 0.001)
+DEFINE_UI_PARAMS(uiGainB, Blue Gain, DCTLUI_SLIDER_FLOAT, 1.0, 0.5, 1.5, 0.001)
+
+#include "DaviFilm_Core.h"
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+    float3 lin = df_di_decode3(make_float3(p_R, p_G, p_B));
+    lin = df_white_balance(lin, uiTemp, uiTint);
+    lin = make_float3(lin.x * uiGainR, lin.y * uiGainG, lin.z * uiGainB) * _exp2f(uiExposure);
+    return df_di_encode3(lin);
+}

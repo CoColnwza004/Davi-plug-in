@@ -1,0 +1,81 @@
+// =============================================================================
+//  DaviFilm HALATION  (stand-alone halation + bloom)   (in/out: DWG / DI)
+//  Use View to see exactly what the effect adds to the picture.
+// =============================================================================
+DEFINE_UI_PARAMS(uiHalAmt, Halation Amount, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(uiHalRad, Halation Radius, DCTLUI_SLIDER_FLOAT, 1.2, 0.1, 5.0, 0.01)
+DEFINE_UI_PARAMS(uiHalThr, Threshold Stops, DCTLUI_SLIDER_FLOAT, 2.0, -1.0, 6.0, 0.05)
+DEFINE_UI_PARAMS(uiHalHue, Halation Hue, DCTLUI_SLIDER_FLOAT, 12.0, -30.0, 60.0, 0.5)
+DEFINE_UI_PARAMS(uiHalSat, Halation Saturation, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.5, 0.01)
+DEFINE_UI_PARAMS(uiBloomAmt, Bloom Amount, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiBloomRad, Bloom Radius, DCTLUI_SLIDER_FLOAT, 3.0, 0.2, 10.0, 0.01)
+DEFINE_UI_PARAMS(uiView, View, DCTLUI_COMBO_BOX, 0, { HV_FINAL, HV_SPLIT, HV_HALO, HV_MASK, HV_DIFF }, { Final, Split Before-After, Halation Only, Threshold Mask, Difference })
+DEFINE_UI_PARAMS(uiSplit, Split Position, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 1.0, 0.001)
+DEFINE_UI_PARAMS(uiBoost, View Boost, DCTLUI_SLIDER_FLOAT, 2.0, 1.0, 10.0, 0.1)
+
+#include "DaviFilm_Core.h"
+
+typedef struct {
+    int halOn; float halAmt, halRad, halThr, halHue, halSat;
+    int bloomOn; float bloomAmt, bloomRad;
+    int seed; int view; float split, boost;
+} DFXP;
+
+__DEVICE__ DFXP dfx_make(float halAmt, float halRad, float halThr, float halHue, float halSat,
+                         float bloomAmt, float bloomRad, int view, float split, float boost)
+{
+    DFXP P;
+    P.halAmt = halAmt; P.halRad = halRad; P.halThr = halThr; P.halHue = halHue; P.halSat = halSat;
+    P.bloomAmt = bloomAmt; P.bloomRad = bloomRad; P.seed = 0;
+    P.view = view; P.split = split; P.boost = boost;
+    P.halOn = 1; P.bloomOn = (bloomAmt > 0.0f) ? 1 : 0;
+    return P;
+}
+#define DFX_PARAMS dfx_make(uiHalAmt, uiHalRad, uiHalThr, uiHalHue, uiHalSat, uiBloomAmt, uiBloomRad, uiView, uiSplit, uiBoost)
+
+__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy(df_di_decode3(s), P.halThr); }
+__DEVICE__ float3 dfx_bloom_energy(DFXP P, float3 s) { return df_bloom_energy(df_di_decode3(s), P.halThr + 0.5f); }
+
+__DEVICE__ float3 dfx_finish(DFXP P, float3 srcDI, float halo, float3 bloom, int x, int y, int w, int h)
+{
+    float3 lin = df_di_decode3(srcDI);
+    float3 haloC = df_halation_tint(P.halHue, P.halSat) * (halo * P.halAmt);
+    float3 bloomC = bloom * P.bloomAmt;
+    float3 outDI = df_di_encode3(lin + haloC + bloomC);
+    if (P.view == 1) {
+        int sx = (int)(P.split * (float)w);
+        if (x == sx || x == sx + 1) return df_f3(0.75f);
+        return (x < sx) ? srcDI : outDI;
+    }
+    if (P.view == 2) return df_di_encode3((haloC + bloomC) * P.boost);
+    if (P.view == 3) return df_di_encode3(df_f3(df_halation_energy(lin, P.halThr) * P.boost));
+    if (P.view == 4) return df_f3(DF_DI_MID) + (outDI - srcDI) * P.boost;
+    return outDI;
+}
+
+#define DF_HAL_TAPS 64
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB)
+{
+    DFXP P = DFX_PARAMS;
+    float3 src = make_float3(_tex2D(p_TexR, p_X, p_Y), _tex2D(p_TexG, p_X, p_Y), _tex2D(p_TexB, p_X, p_Y));
+    float rot = 6.2831853f * df_fract(52.9829189f * df_fract(0.06711056f * (float)p_X + 0.00583715f * (float)p_Y));
+    float halo = 0.0f, wsum = 0.0f;
+    float3 bloom = df_f3(0.0f);
+    float radH = P.halRad * 0.01f * (float)p_Width, radB = P.bloomRad * 0.01f * (float)p_Width;
+    for (int i = 0; i < DF_HAL_TAPS; i++) {
+        float w = df_spiral_weight(i, DF_HAL_TAPS);
+        float2 o = df_spiral_offset(i, DF_HAL_TAPS, radH, rot);
+        int sx = (int)df_clamp((float)p_X + o.x, 0.0f, (float)(p_Width - 1));
+        int sy = (int)df_clamp((float)p_Y + o.y, 0.0f, (float)(p_Height - 1));
+        halo = halo + w * dfx_halo_energy(P, make_float3(_tex2D(p_TexR, sx, sy), _tex2D(p_TexG, sx, sy), _tex2D(p_TexB, sx, sy)));
+        if (P.bloomOn != 0) {
+            float2 ob = df_spiral_offset(i, DF_HAL_TAPS, radB, rot + 1.3f);
+            int bx = (int)df_clamp((float)p_X + ob.x, 0.0f, (float)(p_Width - 1));
+            int by = (int)df_clamp((float)p_Y + ob.y, 0.0f, (float)(p_Height - 1));
+            bloom = bloom + dfx_bloom_energy(P, make_float3(_tex2D(p_TexR, bx, by), _tex2D(p_TexG, bx, by), _tex2D(p_TexB, bx, by))) * w;
+        }
+        wsum = wsum + w;
+    }
+    return dfx_finish(P, src, halo / wsum, bloom / wsum, p_X, p_Y, p_Width, p_Height);
+}

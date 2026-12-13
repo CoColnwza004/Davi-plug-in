@@ -1,0 +1,17 @@
+// =============================================================================
+//  DaviFilm 01 - INPUT   (Camera Log  ->  DaVinci Wide Gamut / Intermediate)
+//  First node of the DaviFilm PowerGrade.  Decodes the camera log curve and
+//  gamut into the DaviFilm working space (DWG / DaVinci Intermediate).
+//  Pick "Rec.709 - Video" for footage that is already normal video.
+// =============================================================================
+DEFINE_UI_PARAMS(uiCamera, Camera Log, DCTLUI_COMBO_BOX, 1, { IN_DI, IN_LOGC3, IN_LOGC4, IN_SLOG3C, IN_SLOG3, IN_VLOG, IN_CLOG3, IN_FLOG, IN_FLOG2, IN_APPLE, IN_NLOG, IN_BMD5, IN_RED, IN_709 }, { DaVinci Intermediate - DWG, ARRI LogC3 - AWG3, ARRI LogC4 - AWG4, Sony S-Log3 - S-Gamut3.Cine, Sony S-Log3 - S-Gamut3, Panasonic V-Log - V-Gamut, Canon Log3 - Cinema Gamut, Fujifilm F-Log - F-Gamut, Fujifilm F-Log2 - F-Gamut, Apple Log - Rec.2020, Nikon N-Log - Rec.2020, Blackmagic Film Gen5, RED Log3G10 - RWG, Rec.709 - Video })
+DEFINE_UI_PARAMS(uiExposure, Exposure Stops, DCTLUI_SLIDER_FLOAT, 0.0, -4.0, 4.0, 0.01)
+
+#include "DaviFilm_Core.h"
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+    float3 lin = df_camera_to_lin_dwg(make_float3(p_R, p_G, p_B), uiCamera);
+    lin = lin * _exp2f(uiExposure);
+    return df_di_encode3(lin);
+}

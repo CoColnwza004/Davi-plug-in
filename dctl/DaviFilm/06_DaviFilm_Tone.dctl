@@ -1,0 +1,23 @@
+// =============================================================================
+//  DaviFilm 06 - TONE  (split toning / fade / saturation)  (in/out: DWG / DI)
+//  Hue in degrees: 0 red, 30 orange, 60 yellow, 120 green, 180 cyan/teal,
+//  240 blue, 300 magenta.   Classic: shadows 190 (teal) + highlights 35 (amber)
+// =============================================================================
+DEFINE_UI_PARAMS(uiShHue, Shadow Hue, DCTLUI_SLIDER_FLOAT, 190.0, 0.0, 360.0, 0.5)
+DEFINE_UI_PARAMS(uiShAmt, Shadow Amount, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiMidHue, Midtone Hue, DCTLUI_SLIDER_FLOAT, 30.0, 0.0, 360.0, 0.5)
+DEFINE_UI_PARAMS(uiMidAmt, Midtone Amount, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiHiHue, Highlight Hue, DCTLUI_SLIDER_FLOAT, 35.0, 0.0, 360.0, 0.5)
+DEFINE_UI_PARAMS(uiHiAmt, Highlight Amount, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiBalance, Balance, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiFade, Fade Matte Blacks, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiSat, Saturation, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiVib, Vibrance, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiDensity, Color Density, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+
+#include "DaviFilm_Core.h"
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+    return df_tone(make_float3(p_R, p_G, p_B), uiShHue, uiShAmt, uiMidHue, uiMidAmt, uiHiHue, uiHiAmt, uiBalance, uiFade, uiSat, uiVib, uiDensity);
+}

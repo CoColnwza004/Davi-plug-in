@@ -1,0 +1,19 @@
+// =============================================================================
+//  DaviFilm 03 - CONTRAST                       (in/out: DWG / DI)
+//  Log contrast around a pivot (default = 18% grey), shadow / highlight
+//  range controls, black point and a soft highlight roll-off.
+// =============================================================================
+DEFINE_UI_PARAMS(uiContrast, Contrast, DCTLUI_SLIDER_FLOAT, 1.0, 0.3, 2.5, 0.001)
+DEFINE_UI_PARAMS(uiPivot, Pivot, DCTLUI_SLIDER_FLOAT, 0.336, 0.1, 0.7, 0.001)
+DEFINE_UI_PARAMS(uiShadows, Shadows Stops, DCTLUI_SLIDER_FLOAT, 0.0, -2.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiHighlights, Highlights Stops, DCTLUI_SLIDER_FLOAT, 0.0, -2.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiBlackpt, Black Point, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiSoftclip, Highlight Rolloff, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiMode, Contrast Mode, DCTLUI_COMBO_BOX, 0, { CM_RGB, CM_LUMA }, { Per Channel - Film, Luminance Only })
+
+#include "DaviFilm_Core.h"
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+    return df_contrast(make_float3(p_R, p_G, p_B), uiContrast, uiPivot, uiShadows, uiHighlights, uiBlackpt, uiSoftclip, uiMode);
+}

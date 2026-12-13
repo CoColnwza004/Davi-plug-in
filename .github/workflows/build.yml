@@ -1,0 +1,106 @@
+name: Build DaviFilm
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    name: Linux build + tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libexpat1-dev ninja-build
+          python3 -m pip install --quiet numpy pillow
+      - name: Build OFX
+        run: |
+          cmake -S ofx -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+      - name: Build OFX test host
+        run: tests/ofxhost/build_host.sh build/_deps/openfx-src build/testhost
+      - name: Tests (DCTL harness + OFX vs DCTL)
+        env:
+          OFX_TEST_HOST: ${{ github.workspace }}/build/testhost/ofxtesthost
+          OFX_PLUGIN_PATH: ${{ github.workspace }}/build/bundle
+        run: python3 tests/run_tests.py
+      - name: Generate LUTs
+        run: tools/make_luts.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ofx-linux
+          path: build/bundle/DaviFilm.ofx.bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: luts
+          path: luts
+
+  macos:
+    name: macOS universal build
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build OFX (arm64 + x86_64)
+        run: |
+          cmake -S ofx -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          cmake --build build --config Release
+          codesign --force --deep --sign - build/bundle/DaviFilm.ofx.bundle
+          lipo -info build/bundle/DaviFilm.ofx.bundle/Contents/MacOS/DaviFilm.ofx
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ofx-macos
+          path: build/bundle/DaviFilm.ofx.bundle
+
+  windows:
+    name: Windows build
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build OFX
+        run: |
+          cmake -S ofx -B build -G "Visual Studio 17 2022" -A x64
+          cmake --build build --config Release
+          dir build\bundle\DaviFilm.ofx.bundle\Contents\Win64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ofx-windows
+          path: build/bundle/DaviFilm.ofx.bundle
+
+  package:
+    name: Package release zip
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Assemble
+        run: |
+          set -e
+          P=DaviFilm
+          mkdir -p $P/OFX/DaviFilm.ofx.bundle/Contents
+          for a in linux macos windows; do cp -r artifacts/ofx-$a/Contents/* $P/OFX/DaviFilm.ofx.bundle/Contents/; done
+          cp -r dctl/DaviFilm $P/DCTL_DaviFilm
+          cp -r artifacts/luts $P/LUTs
+          cp -r powergrade $P/PowerGrade
+          cp -r docs $P/docs
+          cp README.md $P/
+          find $P -maxdepth 4 | head -50
+          zip -qr DaviFilm.zip $P
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DaviFilm-package
+          path: DaviFilm.zip
+      - name: GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: DaviFilm.zip

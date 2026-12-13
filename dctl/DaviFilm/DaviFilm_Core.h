@@ -1,0 +1,926 @@
+// =============================================================================
+//  DaviFilm Core  -  shared colour engine for the DaviFilm DCTL + OFX suite
+// -----------------------------------------------------------------------------
+//  This file is written in the DCTL dialect (DaVinci Color Transform Language)
+//  so that it can be #included by every .dctl in this folder.  The very same
+//  file is compiled into the C++ OFX plug-in through ofx/src/dctl_compat.h,
+//  so the DCTL and OFX versions produce the same colour.
+//
+//  Rules for this file (needed for CUDA / OpenCL / Metal back-ends):
+//    * every function is prefixed df_ and never overloaded
+//    * float literals always carry the f suffix (no doubles)
+//    * no pointers / references, no compound assignment on float3
+//
+//  Working space of the suite:
+//    DaVinci Wide Gamut primaries + DaVinci Intermediate log encoding
+//    ("DWG / DI").  Node 01 converts camera log into DWG/DI, nodes 02..07
+//    work in DWG/DI, node 08 converts DWG/DI into the display.
+// =============================================================================
+#ifndef DAVIFILM_CORE_H
+#define DAVIFILM_CORE_H
+
+#define DF_MID_GREY   0.18f
+#define DF_DI_MID     0.33604f      // DaVinci Intermediate code value of 18% grey
+#define DF_DI_STOP    0.07329248f   // DI code values per stop
+#define DF_PI         3.14159265f
+#define DF_EPS        1.0e-6f
+
+// ---------------------------------------------------------------------------
+//  Small math helpers
+// ---------------------------------------------------------------------------
+__DEVICE__ float df_clamp(float x, float a, float b) { return _fminf(_fmaxf(x, a), b); }
+__DEVICE__ float df_sat01(float x) { return df_clamp(x, 0.0f, 1.0f); }
+__DEVICE__ float df_lerp(float a, float b, float t) { return a + (b - a) * t; }
+__DEVICE__ float3 df_lerp3(float3 a, float3 b, float t) { return a + (b - a) * t; }
+__DEVICE__ float df_smooth(float e0, float e1, float x) {
+    float t = df_sat01((x - e0) / (e1 - e0));
+    return t * t * (3.0f - 2.0f * t);
+}
+__DEVICE__ float df_max3(float3 c) { return _fmaxf(c.x, _fmaxf(c.y, c.z)); }
+__DEVICE__ float df_min3(float3 c) { return _fminf(c.x, _fminf(c.y, c.z)); }
+__DEVICE__ float df_dot3(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+__DEVICE__ float3 df_f3(float v) { return make_float3(v, v, v); }
+__DEVICE__ float3 df_clamp3(float3 c, float a, float b) {
+    return make_float3(df_clamp(c.x, a, b), df_clamp(c.y, a, b), df_clamp(c.z, a, b));
+}
+__DEVICE__ float df_fract(float x) { return x - _floor(x); }
+__DEVICE__ float df_spow(float x, float p) {   // sign-preserving power
+    if (x < 0.0f) return -_powf(-x, p);
+    return _powf(x, p);
+}
+
+// Luminance weights of DaVinci Wide Gamut (Y row of DWG->XYZ)
+__DEVICE__ float df_luma_dwg(float3 c) { return 0.27411851f * c.x + 0.87363190f * c.y - 0.14775041f * c.z; }
+// Rec.709 luma weights (for display referred values)
+__DEVICE__ float df_luma_709(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
+
+// ---------------------------------------------------------------------------
+//  3x3 matrices
+// ---------------------------------------------------------------------------
+typedef struct { float3 r0; float3 r1; float3 r2; } DFMat3;
+
+__DEVICE__ DFMat3 df_m3(float a, float b, float c, float d, float e, float f, float g, float h, float i) {
+    DFMat3 m;
+    m.r0 = make_float3(a, b, c);
+    m.r1 = make_float3(d, e, f);
+    m.r2 = make_float3(g, h, i);
+    return m;
+}
+__DEVICE__ float3 df_mul(DFMat3 m, float3 c) {
+    return make_float3(df_dot3(m.r0, c), df_dot3(m.r1, c), df_dot3(m.r2, c));
+}
+__DEVICE__ DFMat3 df_identity(void) { return df_m3(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f); }
+
+// ---------------------------------------------------------------------------
+//  DaVinci Intermediate (log) <-> linear
+// ---------------------------------------------------------------------------
+__DEVICE__ float df_di_decode(float t) {
+    if (t <= 0.02740668f) return t / 10.44426855f;
+    return _exp2f(t / 0.07329248f - 7.0f) - 0.0075f;
+}
+__DEVICE__ float df_di_encode(float x) {
+    if (x <= 0.00262409f) return x * 10.44426855f;
+    return (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f;
+}
+__DEVICE__ float3 df_di_decode3(float3 c) { return make_float3(df_di_decode(c.x), df_di_decode(c.y), df_di_decode(c.z)); }
+__DEVICE__ float3 df_di_encode3(float3 c) { return make_float3(df_di_encode(c.x), df_di_encode(c.y), df_di_encode(c.z)); }
+
+// "Stops" relative to 18% grey, measured through the DI curve
+// (log above ~ -6 stops, linear toe below -> negative values are safe)
+__DEVICE__ float df_stops_from_di(float t) { return (t - DF_DI_MID) / DF_DI_STOP; }
+__DEVICE__ float df_di_from_stops(float s) { return s * DF_DI_STOP + DF_DI_MID; }
+
+// ---------------------------------------------------------------------------
+//  Camera log curves  ->  scene linear
+// ---------------------------------------------------------------------------
+#define DF_CURVE_DI        0
+#define DF_CURVE_LOGC3     1
+#define DF_CURVE_LOGC4     2
+#define DF_CURVE_SLOG3     3
+#define DF_CURVE_VLOG      4
+#define DF_CURVE_CLOG3     5
+#define DF_CURVE_FLOG      6
+#define DF_CURVE_FLOG2     7
+#define DF_CURVE_APPLELOG  8
+#define DF_CURVE_NLOG      9
+#define DF_CURVE_BMDFILM5  10
+#define DF_CURVE_LOG3G10   11
+#define DF_CURVE_LINEAR    12
+
+__DEVICE__ float df_curve_decode(float t, int curve) {
+    if (curve == DF_CURVE_DI) return df_di_decode(t);
+    if (curve == DF_CURVE_LOGC3) {               // ARRI LogC3, EI 800
+        if (t > 0.149658f) return (_powf(10.0f, (t - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f;
+        return (t - 0.092809f) / 5.367655f;
+    }
+    if (curve == DF_CURVE_LOGC4) {               // ARRI LogC4
+        const float a = 2231.82630906f, b = 0.90713587f, c = 0.09286413f;
+        const float s = 0.11359721f, tt = -0.01805700f;
+        if (t >= 0.0f) return (_exp2f(14.0f * (t - c) / b + 6.0f) - 64.0f) / a;
+        return t * s + tt;
+    }
+    if (curve == DF_CURVE_SLOG3) {               // Sony S-Log3
+        if (t >= 171.2102946929f / 1023.0f) return _powf(10.0f, (t * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f;
+        return (t * 1023.0f - 95.0f) * 0.01125f / (171.2102946929f - 95.0f);
+    }
+    if (curve == DF_CURVE_VLOG) {                // Panasonic V-Log
+        if (t < 0.181f) return (t - 0.125f) / 5.6f;
+        return _powf(10.0f, (t - 0.598206f) / 0.241514f) - 0.00873f;
+    }
+    if (curve == DF_CURVE_CLOG3) {               // Canon Log 3
+        float x;
+        if (t < 0.097465473f) x = -(_powf(10.0f, (0.12783901f - t) / 0.36726845f) - 1.0f) / 14.98325f;
+        else if (t <= 0.15277891f) x = (t - 0.12512219f) / 1.9754798f;
+        else x = (_powf(10.0f, (t - 0.12240537f) / 0.36726845f) - 1.0f) / 14.98325f;
+        return x * 0.9f;
+    }
+    if (curve == DF_CURVE_FLOG) {                // Fujifilm F-Log
+        if (t >= 0.100537775f) return (_powf(10.0f, (t - 0.790453f) / 0.344676f) - 0.009468f) / 0.555556f;
+        return (t - 0.092864f) / 8.735631f;
+    }
+    if (curve == DF_CURVE_FLOG2) {               // Fujifilm F-Log2
+        if (t >= 0.100686685f) return (_powf(10.0f, (t - 0.384316f) / 0.245281f) - 0.064829f) / 5.555556f;
+        return (t - 0.092864f) / 8.799461f;
+    }
+    if (curve == DF_CURVE_APPLELOG) {            // Apple Log
+        const float R0 = -0.05641088f, c = 47.28711236f, b = 0.00964052f, g = 0.08550479f, d = 0.69336945f;
+        const float Pt = 0.20855532f;
+        if (t >= Pt) return _exp2f((t - d) / g) - b;
+        if (t >= 0.0f) return _sqrtf(t / c) + R0;
+        return R0;
+    }
+    if (curve == DF_CURVE_NLOG) {                // Nikon N-Log
+        if (t < 452.0f / 1023.0f) { float v = t * 1023.0f / 650.0f; return v * v * v - 0.0075f; }
+        return _expf((t * 1023.0f - 619.0f) / 150.0f);
+    }
+    if (curve == DF_CURVE_BMDFILM5) {            // Blackmagic Film Gen 5
+        if (t < 0.13388378f) return (t - 0.09246575f) / 8.28360593f;
+        return _expf((t - 0.53001334f) / 0.08692876f) - 0.00549407f;
+    }
+    if (curve == DF_CURVE_LOG3G10) {             // RED Log3G10
+        if (t < 0.0f) return t / 15.1927f - 0.01f;
+        return (_powf(10.0f, t / 0.224282f) - 1.0f) / 155.975327f - 0.01f;
+    }
+    return t;                                    // linear
+}
+
+// ---------------------------------------------------------------------------
+//  Gamuts -> DaVinci Wide Gamut (all D65, computed from published primaries)
+// ---------------------------------------------------------------------------
+#define DF_GAMUT_DWG      0
+#define DF_GAMUT_AWG3     1
+#define DF_GAMUT_AWG4     2
+#define DF_GAMUT_SG3C     3
+#define DF_GAMUT_SG3      4
+#define DF_GAMUT_VGAMUT   5
+#define DF_GAMUT_CINEMA   6
+#define DF_GAMUT_REC2020  7
+#define DF_GAMUT_BMDWG5   8
+#define DF_GAMUT_RWG      9
+#define DF_GAMUT_REC709   10
+
+__DEVICE__ DFMat3 df_gamut_to_dwg(int g) {
+    if (g == DF_GAMUT_AWG3)    return df_m3(0.88505849f, 0.10359376f, 0.01134774f, 0.06922662f, 0.91943152f, 0.01134186f, 0.07536848f, 0.05279596f, 0.87183556f);
+    if (g == DF_GAMUT_AWG4)    return df_m3(0.99739594f, -0.02316501f, 0.02576907f, -0.00918308f, 0.91763203f, 0.09155105f, 0.07348799f, 0.09370480f, 0.83280721f);
+    if (g == DF_GAMUT_SG3C)    return df_m3(0.85278723f, 0.13247579f, 0.01473698f, -0.01498119f, 0.98702901f, 0.02795218f, 0.03790785f, 0.09167887f, 0.87041328f);
+    if (g == DF_GAMUT_SG3)     return df_m3(0.99665004f, -0.02673952f, 0.03008948f, 0.00896200f, 0.92530063f, 0.06573737f, 0.06802042f, 0.09770487f, 0.83427471f);
+    if (g == DF_GAMUT_VGAMUT)  return df_m3(0.95878877f, 0.01341688f, 0.02779436f, 0.00862155f, 0.89814902f, 0.09322943f, 0.06543643f, 0.09093024f, 0.84363334f);
+    if (g == DF_GAMUT_CINEMA)  return df_m3(1.01389521f, -0.01334367f, -0.00055155f, -0.00764730f, 0.98664179f, 0.02100550f, 0.06758132f, -0.07673855f, 1.00915723f);
+    if (g == DF_GAMUT_REC2020) return df_m3(0.89211212f, 0.02436918f, 0.08351870f, 0.03261660f, 0.78613752f, 0.18124588f, 0.06997705f, 0.10474949f, 0.82527346f);
+    if (g == DF_GAMUT_BMDWG5)  return df_m3(0.84881264f, 0.11262231f, 0.03856505f, 0.04823363f, 0.92450033f, 0.02726605f, 0.04616402f, 0.03923120f, 0.91460478f);
+    if (g == DF_GAMUT_RWG)     return df_m3(1.04618350f, -0.08217532f, 0.03599182f, 0.00299882f, 0.96228146f, 0.03471972f, 0.01830134f, -0.16802076f, 1.14971942f);
+    if (g == DF_GAMUT_REC709)  return df_m3(0.56276746f, 0.32351659f, 0.11371596f, 0.07775464f, 0.74957735f, 0.17266802f, 0.06466920f, 0.19199869f, 0.74333211f);
+    return df_identity();
+}
+
+// ---------------------------------------------------------------------------
+//  Camera presets  (curve + gamut).  Order == combo box order in the DCTLs
+// ---------------------------------------------------------------------------
+#define DF_CAM_DI          0
+#define DF_CAM_LOGC3       1
+#define DF_CAM_LOGC4       2
+#define DF_CAM_SLOG3_SG3C  3
+#define DF_CAM_SLOG3_SG3   4
+#define DF_CAM_VLOG        5
+#define DF_CAM_CLOG3       6
+#define DF_CAM_FLOG        7
+#define DF_CAM_FLOG2       8
+#define DF_CAM_APPLELOG    9
+#define DF_CAM_NLOG        10
+#define DF_CAM_BMDFILM5    11
+#define DF_CAM_LOG3G10     12
+#define DF_CAM_REC709      13
+#define DF_CAM_COUNT       14
+
+__DEVICE__ int df_cam_curve(int cam) {
+    if (cam == DF_CAM_LOGC3) return DF_CURVE_LOGC3;
+    if (cam == DF_CAM_LOGC4) return DF_CURVE_LOGC4;
+    if (cam == DF_CAM_SLOG3_SG3C || cam == DF_CAM_SLOG3_SG3) return DF_CURVE_SLOG3;
+    if (cam == DF_CAM_VLOG) return DF_CURVE_VLOG;
+    if (cam == DF_CAM_CLOG3) return DF_CURVE_CLOG3;
+    if (cam == DF_CAM_FLOG) return DF_CURVE_FLOG;
+    if (cam == DF_CAM_FLOG2) return DF_CURVE_FLOG2;
+    if (cam == DF_CAM_APPLELOG) return DF_CURVE_APPLELOG;
+    if (cam == DF_CAM_NLOG) return DF_CURVE_NLOG;
+    if (cam == DF_CAM_BMDFILM5) return DF_CURVE_BMDFILM5;
+    if (cam == DF_CAM_LOG3G10) return DF_CURVE_LOG3G10;
+    return DF_CURVE_DI;
+}
+__DEVICE__ int df_cam_gamut(int cam) {
+    if (cam == DF_CAM_LOGC3) return DF_GAMUT_AWG3;
+    if (cam == DF_CAM_LOGC4) return DF_GAMUT_AWG4;
+    if (cam == DF_CAM_SLOG3_SG3C) return DF_GAMUT_SG3C;
+    if (cam == DF_CAM_SLOG3_SG3) return DF_GAMUT_SG3;
+    if (cam == DF_CAM_VLOG) return DF_GAMUT_VGAMUT;
+    if (cam == DF_CAM_CLOG3) return DF_GAMUT_CINEMA;
+    if (cam == DF_CAM_FLOG || cam == DF_CAM_FLOG2 || cam == DF_CAM_APPLELOG || cam == DF_CAM_NLOG) return DF_GAMUT_REC2020;
+    if (cam == DF_CAM_BMDFILM5) return DF_GAMUT_BMDWG5;
+    if (cam == DF_CAM_LOG3G10) return DF_GAMUT_RWG;
+    if (cam == DF_CAM_REC709) return DF_GAMUT_REC709;
+    return DF_GAMUT_DWG;
+}
+
+// ---------------------------------------------------------------------------
+//  Display side: tone curve (Michaelis-Menten with toe), display encodings
+// ---------------------------------------------------------------------------
+#define DF_DISP_REC709_G24   0
+#define DF_DISP_SRGB         1
+#define DF_DISP_REC709_G22   2
+#define DF_DISP_P3D65_G26    3
+#define DF_DISP_DISPLAYP3    4
+#define DF_DISP_REC2020_G24  5
+
+__DEVICE__ DFMat3 df_dwg_to_display(int disp) {
+    if (disp == DF_DISP_P3D65_G26 || disp == DF_DISP_DISPLAYP3)
+        return df_m3(1.53154371f, -0.38718496f, -0.14435875f, -0.10031767f, 1.41325474f, -0.31293708f, -0.09046195f, -0.19316357f, 1.28362552f);
+    if (disp == DF_DISP_REC2020_G24)
+        return df_m3(1.13030218f, -0.02039285f, -0.10990933f, -0.02554706f, 1.31084932f, -0.28530226f, -0.09259861f, -0.16465302f, 1.25725163f);
+    return df_m3(1.89861490f, -0.79217618f, -0.10643872f, -0.16894879f, 1.48897575f, -0.32002697f, -0.12153916f, -0.31567585f, 1.43721501f);
+}
+
+__DEVICE__ float df_srgb_oetf(float x) {
+    if (x <= 0.0031308f) return x * 12.92f;
+    return 1.055f * _powf(x, 1.0f / 2.4f) - 0.055f;
+}
+__DEVICE__ float df_srgb_eotf(float v) {
+    if (v <= 0.04045f) return v / 12.92f;
+    return _powf((v + 0.055f) / 1.055f, 2.4f);
+}
+__DEVICE__ float df_display_encode(float x, int disp) {
+    x = _fmaxf(x, 0.0f);
+    if (disp == DF_DISP_SRGB || disp == DF_DISP_DISPLAYP3) return df_srgb_oetf(x);
+    if (disp == DF_DISP_REC709_G22) return _powf(x, 1.0f / 2.2f);
+    if (disp == DF_DISP_P3D65_G26) return _powf(x, 1.0f / 2.6f);
+    return _powf(x, 1.0f / 2.4f);
+}
+__DEVICE__ float df_display_decode(float v, int disp) {
+    v = _fmaxf(v, 0.0f);
+    if (disp == DF_DISP_SRGB || disp == DF_DISP_DISPLAYP3) return df_srgb_eotf(v);
+    if (disp == DF_DISP_REC709_G22) return _powf(v, 2.2f);
+    if (disp == DF_DISP_P3D65_G26) return _powf(v, 2.6f);
+    return _powf(v, 2.4f);
+}
+
+// Tone curve parameters.  mid = display-linear value for 18% grey.
+//   d(x) = x^c / (x^c + k^c)            (Michaelis-Menten / "filmic" sigmoid)
+//   then toe/flare:  d' = d^2 / (d + toe)
+//   then normalised so that "white" (stops above grey) reaches 1.0
+__DEVICE__ float df_mm_raw(float x, float c, float k) {
+    if (x <= 0.0f) return 0.0f;
+    float xc = _powf(x, c);
+    return xc / (xc + _powf(k, c));
+}
+__DEVICE__ float df_tone_k(float c, float mid, float toe) {
+    // pre-toe target so that after the toe 18% lands on 'mid'
+    float m = 0.5f * (mid + _sqrtf(mid * mid + 4.0f * mid * toe));
+    m = df_clamp(m, 0.001f, 0.95f);
+    return DF_MID_GREY * _powf((1.0f - m) / m, 1.0f / c);
+}
+__DEVICE__ float df_tone_apply(float x, float c, float mid, float toe, float whiteStops) {
+    float k = df_tone_k(c, mid, toe);
+    float d = df_mm_raw(x, c, k);
+    d = d * d / (d + toe);
+    float w = df_mm_raw(DF_MID_GREY * _exp2f(whiteStops), c, k);
+    w = w * w / (w + toe);
+    return d / w;
+}
+__DEVICE__ float df_tone_inverse(float y, float c, float mid, float toe, float whiteStops) {
+    float k = df_tone_k(c, mid, toe);
+    float w = df_mm_raw(DF_MID_GREY * _exp2f(whiteStops), c, k);
+    w = w * w / (w + toe);
+    float dp = _fmaxf(y, 0.0f) * w;
+    float d = 0.5f * (dp + _sqrtf(dp * dp + 4.0f * dp * toe));
+    d = df_clamp(d, 0.0f, 0.9995f);
+    return k * _powf(d / (1.0f - d), 1.0f / c);
+}
+
+// Neutral defaults used by the whole suite (and by the Rec.709 input inverse)
+#define DF_TONE_C      1.25f
+#define DF_TONE_MID    0.1246f   // = 0.42^2.4 -> 18% grey sits at ~42% on a Rec.709 display
+#define DF_TONE_TOE    0.008f
+#define DF_TONE_WHITE  6.5f
+
+// Rec.709 (gamma 2.4, display referred) -> scene linear DWG, per-channel approximation
+__DEVICE__ float3 df_rec709_to_lin_dwg_approx(float3 v) {
+    float3 l = make_float3(
+        df_tone_inverse(df_display_decode(v.x, DF_DISP_REC709_G24), DF_TONE_C, DF_TONE_MID, DF_TONE_TOE, DF_TONE_WHITE),
+        df_tone_inverse(df_display_decode(v.y, DF_DISP_REC709_G24), DF_TONE_C, DF_TONE_MID, DF_TONE_TOE, DF_TONE_WHITE),
+        df_tone_inverse(df_display_decode(v.z, DF_DISP_REC709_G24), DF_TONE_C, DF_TONE_MID, DF_TONE_TOE, DF_TONE_WHITE));
+    return df_mul(df_gamut_to_dwg(DF_GAMUT_REC709), l);
+}
+
+
+// ---------------------------------------------------------------------------
+//  White balance (CAT02 von Kries in DWG linear)
+// ---------------------------------------------------------------------------
+__DEVICE__ float2 df_planck_xy(float T) {
+    T = df_clamp(T, 1667.0f, 25000.0f);
+    float it = 1000.0f / T;           // 1e3/T, so it^3 * 1e9 == 1e9/T^3
+    float x;
+    if (T <= 4000.0f) x = -0.2661239f * it * it * it - 0.2343589f * it * it + 0.8776956f * it + 0.179910f;
+    else              x = -3.0258469f * it * it * it + 2.1070379f * it * it + 0.2226347f * it + 0.240390f;
+    float y;
+    if (T <= 2222.0f)      y = -1.1063814f * x * x * x - 1.34811020f * x * x + 2.18555832f * x - 0.20219683f;
+    else if (T <= 4000.0f) y = -0.9549476f * x * x * x - 1.37418593f * x * x + 2.09137015f * x - 0.16748867f;
+    else                   y =  3.0817580f * x * x * x - 5.87338670f * x * x + 3.75112997f * x - 0.37001483f;
+    return make_float2(x, y);
+}
+__DEVICE__ float2 df_xy_to_uv(float2 xy) {
+    float d = -2.0f * xy.x + 12.0f * xy.y + 3.0f;
+    return make_float2(4.0f * xy.x / d, 6.0f * xy.y / d);
+}
+__DEVICE__ float2 df_uv_to_xy(float2 uv) {
+    float d = 2.0f * uv.x - 8.0f * uv.y + 4.0f;
+    return make_float2(3.0f * uv.x / d, 2.0f * uv.y / d);
+}
+__DEVICE__ float3 df_xy_to_lms(float2 xy) {
+    float3 XYZ = make_float3(xy.x / xy.y, 1.0f, (1.0f - xy.x - xy.y) / xy.y);
+    DFMat3 cat = df_m3(0.7328f, 0.4296f, -0.1624f, -0.7036f, 1.6975f, 0.0061f, 0.0030f, 0.0136f, 0.9834f);
+    return df_mul(cat, XYZ);
+}
+// temp, tint in -100..+100.  +temp = warmer, +tint = more magenta.
+__DEVICE__ float3 df_white_balance(float3 lin, float temp, float tint) {
+    if (_fabs(temp) < 0.001f && _fabs(tint) < 0.001f) return lin;
+    float mired = 1.0e6f / 6504.0f - temp * 1.0f;
+    mired = df_clamp(mired, 40.0f, 600.0f);
+    float2 uvT = df_xy_to_uv(df_planck_xy(1.0e6f / mired));
+    float2 uvR = df_xy_to_uv(df_planck_xy(6504.0f));
+    float2 uvD = df_xy_to_uv(make_float2(0.3127f, 0.3290f));
+    float2 uvS = make_float2(uvD.x + uvT.x - uvR.x, uvD.y + uvT.y - uvR.y + tint * 0.00012f);
+    float3 lmsS = df_xy_to_lms(df_uv_to_xy(uvS));
+    float3 lmsD = df_xy_to_lms(make_float2(0.3127f, 0.3290f));
+    DFMat3 toLMS = df_m3(0.64724898f, 0.50672865f, -0.20474650f, -0.02824542f, 1.37747102f, -0.31382314f, -0.09149025f, -0.12327854f, 1.30219955f);
+    DFMat3 toDWG = df_m3(1.53598035f, -0.55540460f, 0.10765461f, 0.05731779f, 0.72124512f, 0.18282837f, 0.11334152f, 0.02925814f, 0.79280335f);
+    float3 lms = df_mul(toLMS, lin);
+    lms = make_float3(lms.x * lmsD.x / lmsS.x, lms.y * lmsD.y / lmsS.y, lms.z * lmsD.z / lmsS.z);
+    return df_mul(toDWG, lms);
+}
+
+// ---------------------------------------------------------------------------
+//  Contrast in DI log space
+//  mode 0 = per channel (film-like, adds saturation with contrast)
+//  mode 1 = luminance only (keeps saturation)
+// ---------------------------------------------------------------------------
+__DEVICE__ float df_contrast_curve(float t, float contrast, float pivot, float shadows, float highlights, float blackPt, float softClip) {
+    float y = pivot + (t - pivot) * contrast;
+    // shadow / highlight range adjustments (like log wheels), +-1 = +-1 stop
+    float ws = 1.0f - df_smooth(pivot - 0.25f, pivot + 0.05f, t);
+    float wh = df_smooth(pivot - 0.05f, pivot + 0.30f, t);
+    y = y + shadows * DF_DI_STOP * ws + highlights * DF_DI_STOP * wh;
+    // black point: shifts the floor, faded out towards the pivot
+    y = y + blackPt * 0.1f * (1.0f - df_smooth(0.0f, pivot, t));
+    // soft highlight clip in log: compress everything above 'top'
+    if (softClip > 0.0f) {
+        float top = df_lerp(1.2f, 0.62f, softClip);
+        if (y > top) { float r = 1.0f - top + 0.25f; y = top + r * (1.0f - _expf(-(y - top) / r)); }
+    }
+    return y;
+}
+__DEVICE__ float3 df_contrast(float3 di, float contrast, float pivot, float shadows, float highlights, float blackPt, float softClip, int mode) {
+    if (mode == 1) {
+        float3 lin = df_di_decode3(di);
+        float L = _fmaxf(df_luma_dwg(lin), 1.0e-5f);
+        float Lt = df_di_encode(L);
+        float Ln = df_di_decode(df_contrast_curve(Lt, contrast, pivot, shadows, highlights, blackPt, softClip));
+        return df_di_encode3(lin * (Ln / L));
+    }
+    return make_float3(df_contrast_curve(di.x, contrast, pivot, shadows, highlights, blackPt, softClip),
+                       df_contrast_curve(di.y, contrast, pivot, shadows, highlights, blackPt, softClip),
+                       df_contrast_curve(di.z, contrast, pivot, shadows, highlights, blackPt, softClip));
+}
+
+// ---------------------------------------------------------------------------
+//  Saturation helpers (linear DWG)
+// ---------------------------------------------------------------------------
+__DEVICE__ float3 df_saturation(float3 lin, float sat) {
+    float Y = df_luma_dwg(lin);
+    return df_f3(Y) + (lin - df_f3(Y)) * sat;
+}
+// hexcone chroma plane: u = R-(G+B)/2, v = (G-B)*sqrt3/2 ; mean preserved
+__DEVICE__ float3 df_uv_from_rgb(float3 c) {
+    return make_float3((c.x + c.y + c.z) / 3.0f, c.x - 0.5f * (c.y + c.z), 0.8660254f * (c.y - c.z));
+}
+__DEVICE__ float3 df_rgb_from_uv(float3 m) {   // m = (mean, u, v)
+    return make_float3(m.x + 0.6666667f * m.y,
+                       m.x - 0.3333333f * m.y + 0.5773503f * m.z,
+                       m.x - 0.3333333f * m.y - 0.5773503f * m.z);
+}
+// hue (degrees) -> unit offset vector in RGB that keeps the mean
+__DEVICE__ float3 df_hue_vector(float hueDeg) {
+    float a = hueDeg * DF_PI / 180.0f;
+    return df_rgb_from_uv(make_float3(0.0f, _cosf(a), _sinf(a)));
+}
+__DEVICE__ float3 df_vibrance(float3 lin, float vib) {
+    float mx = df_max3(lin), mn = df_min3(lin);
+    float s = (mx - mn) / (_fabs(mx) + 1.0e-4f);
+    float amt = 1.0f + vib * (1.0f - df_sat01(s));
+    return df_saturation(lin, amt);
+}
+
+// ---------------------------------------------------------------------------
+//  RGB mixer (linear DWG) + per channel lift/gain/contrast (DI)
+// ---------------------------------------------------------------------------
+__DEVICE__ float3 df_rgb_mixer(float3 lin, float3 rr, float3 gg, float3 bb, int preserveLum) {
+    if (preserveLum != 0) {
+        float sr = rr.x + rr.y + rr.z, sg = gg.x + gg.y + gg.z, sb = bb.x + bb.y + bb.z;
+        if (_fabs(sr) > 1.0e-4f) rr = rr / sr;
+        if (_fabs(sg) > 1.0e-4f) gg = gg / sg;
+        if (_fabs(sb) > 1.0e-4f) bb = bb / sb;
+    }
+    return make_float3(df_dot3(rr, lin), df_dot3(gg, lin), df_dot3(bb, lin));
+}
+
+// ---------------------------------------------------------------------------
+//  6-vector colour separation (works on DI log values)
+//  hues: 0 Red, 1 Yellow, 2 Green, 3 Cyan, 4 Blue, 5 Magenta (60 deg apart)
+// ---------------------------------------------------------------------------
+__DEVICE__ float df_hue_weight(float hueDeg, float centre, float width) {
+    float d = hueDeg - centre;
+    d = d - 360.0f * _floor((d + 180.0f) / 360.0f);
+    float a = df_sat01(_fabs(d) / width);
+    return 0.5f + 0.5f * _cosf(a * DF_PI);
+}
+// accumulate one vector: hue shift (deg), sat (multiplier-1), lum (stops)
+__DEVICE__ float3 df_color_band(float3 acc, float hueDeg, float chroma, float centre,
+                                float hShift, float sat, float lum) {
+    float w = df_hue_weight(hueDeg, centre, 60.0f) * df_smooth(0.0f, 0.06f, chroma);
+    return make_float3(acc.x + w * hShift, acc.y + w * sat, acc.z + w * lum);
+}
+__DEVICE__ float3 df_color_separation(float3 di, float3 adjR, float3 adjY, float3 adjG, float3 adjC, float3 adjB, float3 adjM, float globalSat) {
+    float3 m = df_uv_from_rgb(di);
+    float chroma = _sqrtf(m.y * m.y + m.z * m.z);
+    float hue = _atan2f(m.z, m.y) * 180.0f / DF_PI;
+    if (hue < 0.0f) hue = hue + 360.0f;
+    float3 acc = make_float3(0.0f, 0.0f, 0.0f);
+    acc = df_color_band(acc, hue, chroma, 0.0f,   adjR.x, adjR.y, adjR.z);
+    acc = df_color_band(acc, hue, chroma, 60.0f,  adjY.x, adjY.y, adjY.z);
+    acc = df_color_band(acc, hue, chroma, 120.0f, adjG.x, adjG.y, adjG.z);
+    acc = df_color_band(acc, hue, chroma, 180.0f, adjC.x, adjC.y, adjC.z);
+    acc = df_color_band(acc, hue, chroma, 240.0f, adjB.x, adjB.y, adjB.z);
+    acc = df_color_band(acc, hue, chroma, 300.0f, adjM.x, adjM.y, adjM.z);
+    float nh = (hue + acc.x) * DF_PI / 180.0f;
+    float nc = chroma * _fmaxf(0.0f, 1.0f + acc.y) * globalSat;
+    float mean = m.x + acc.z * DF_DI_STOP;
+    return df_rgb_from_uv(make_float3(mean, nc * _cosf(nh), nc * _sinf(nh)));
+}
+
+// ---------------------------------------------------------------------------
+//  Tone node: split toning / fade / saturation (DI log)
+// ---------------------------------------------------------------------------
+__DEVICE__ float3 df_tone(float3 di,
+                          float shHue, float shAmt, float midHue, float midAmt, float hiHue, float hiAmt,
+                          float balance, float fade, float sat, float vib, float density) {
+    float l = (di.x + di.y + di.z) / 3.0f;
+    float b = balance * 0.12f;
+    float ws = 1.0f - df_smooth(0.10f + b, DF_DI_MID + 0.08f + b, l);
+    float wh = df_smooth(DF_DI_MID - 0.06f + b, 0.70f + b, l);
+    float wm = df_sat01(1.0f - ws - wh);
+    float3 o = df_hue_vector(shHue) * (shAmt * ws * 0.06f)
+             + df_hue_vector(midHue) * (midAmt * wm * 0.06f)
+             + df_hue_vector(hiHue) * (hiAmt * wh * 0.06f);
+    float3 r = di + o;
+    // saturation / vibrance / density in linear
+    float3 lin = df_di_decode3(r);
+    lin = df_saturation(lin, sat);
+    if (vib != 0.0f) lin = df_vibrance(lin, vib);
+    if (density != 0.0f) {   // subtractive "film density": saturated colours get darker
+        float mx = df_max3(lin), mn = df_min3(lin);
+        float ch = df_sat01((mx - mn) / (_fabs(mx) + 1.0e-4f));
+        lin = lin * (1.0f - density * 0.4f * ch);
+    }
+    r = df_di_encode3(lin);
+    // fade: lifts the blacks in a soft, matte way
+    if (fade > 0.0f) {
+        float lift = fade * 0.10f;
+        r = make_float3(r.x + lift * (1.0f - df_smooth(0.0f, DF_DI_MID + 0.05f, r.x)),
+                        r.y + lift * (1.0f - df_smooth(0.0f, DF_DI_MID + 0.05f, r.y)),
+                        r.z + lift * (1.0f - df_smooth(0.0f, DF_DI_MID + 0.05f, r.z)));
+    }
+    return r;
+}
+
+// ---------------------------------------------------------------------------
+//  Film stocks  (original DaviFilm characters - not copies of any product)
+// ---------------------------------------------------------------------------
+typedef struct {
+    float3 slope;      // per channel contrast in stops domain
+    float3 offset;     // per channel balance (stops)
+    float3 toe;        // shadow compression
+    float3 shoulder;   // highlight compression
+    DFMat3 xtalk;      // dye crosstalk (in stops domain, rows sum to 1)
+    float  sat;        // saturation
+    float  subtr;      // subtractive density
+    float3 shTint;     // shadow tint (stops)
+    float3 hiTint;     // highlight tint (stops)
+    float  mono;       // 1 = black & white
+} DFStock;
+
+#define DF_STOCK_NEUTRAL     0
+#define DF_STOCK_D250        1
+#define DF_STOCK_T500        2
+#define DF_STOCK_P400        3
+#define DF_STOCK_G200        4
+#define DF_STOCK_S100        5
+#define DF_STOCK_N800        6
+#define DF_STOCK_BLEACH      7
+#define DF_STOCK_XPRO        8
+#define DF_STOCK_BW400       9
+#define DF_STOCK_COUNT       10
+
+__DEVICE__ DFStock df_stock(int id) {
+    DFStock s;
+    s.slope = df_f3(1.0f); s.offset = df_f3(0.0f); s.toe = df_f3(0.3f); s.shoulder = df_f3(0.3f);
+    s.xtalk = df_identity(); s.sat = 1.0f; s.subtr = 0.1f;
+    s.shTint = df_f3(0.0f); s.hiTint = df_f3(0.0f); s.mono = 0.0f;
+    if (id == DF_STOCK_D250) {          // "DV-250D Daylight": clean, warm highlights, cool deep shadows
+        s.slope = make_float3(1.00f, 0.98f, 0.94f); s.offset = make_float3(0.04f, 0.0f, -0.06f);
+        s.toe = make_float3(0.40f, 0.40f, 0.34f); s.shoulder = make_float3(0.50f, 0.52f, 0.62f);
+        s.xtalk = df_m3(0.93f, 0.05f, 0.02f, 0.04f, 0.92f, 0.04f, 0.01f, 0.07f, 0.92f);
+        s.sat = 1.05f; s.subtr = 0.25f;
+        s.shTint = make_float3(-0.04f, 0.0f, 0.06f); s.hiTint = make_float3(0.08f, 0.03f, -0.07f);
+    } else if (id == DF_STOCK_T500) {   // "DV-500T Tungsten Cine": teal shadows, amber highlights
+        s.slope = make_float3(0.97f, 1.0f, 1.04f); s.offset = make_float3(-0.05f, 0.0f, 0.06f);
+        s.toe = make_float3(0.50f, 0.48f, 0.45f); s.shoulder = make_float3(0.65f, 0.70f, 0.80f);
+        s.xtalk = df_m3(0.94f, 0.04f, 0.02f, 0.02f, 0.93f, 0.05f, 0.01f, 0.06f, 0.93f);
+        s.sat = 0.95f; s.subtr = 0.30f;
+        s.shTint = make_float3(-0.14f, 0.03f, 0.12f); s.hiTint = make_float3(0.12f, 0.04f, -0.08f);
+    } else if (id == DF_STOCK_P400) {   // "DV-400 Portrait": soft, pastel, flattering skin
+        s.slope = make_float3(0.90f, 0.90f, 0.88f); s.offset = make_float3(0.05f, 0.02f, -0.03f);
+        s.toe = make_float3(0.60f, 0.60f, 0.60f); s.shoulder = make_float3(0.80f, 0.80f, 0.85f);
+        s.xtalk = df_m3(0.90f, 0.07f, 0.03f, 0.05f, 0.90f, 0.05f, 0.02f, 0.08f, 0.90f);
+        s.sat = 0.88f; s.subtr = 0.15f;
+        s.shTint = make_float3(0.0f, 0.02f, 0.03f); s.hiTint = make_float3(0.06f, 0.03f, -0.02f);
+    } else if (id == DF_STOCK_G200) {   // "DV-200 Golden": consumer warmth, yellow-greens
+        s.slope = make_float3(1.03f, 1.0f, 0.93f); s.offset = make_float3(0.07f, 0.04f, -0.10f);
+        s.toe = make_float3(0.40f, 0.42f, 0.36f); s.shoulder = make_float3(0.50f, 0.55f, 0.70f);
+        s.xtalk = df_m3(0.95f, 0.03f, 0.02f, 0.08f, 0.89f, 0.03f, 0.02f, 0.06f, 0.92f);
+        s.sat = 1.12f; s.subtr = 0.30f;
+        s.shTint = make_float3(0.02f, 0.01f, -0.02f); s.hiTint = make_float3(0.10f, 0.06f, -0.10f);
+    } else if (id == DF_STOCK_S100) {   // "DV-100 Slide": dense, saturated reversal
+        s.slope = make_float3(1.15f, 1.15f, 1.18f); s.offset = make_float3(0.0f, 0.0f, 0.02f);
+        s.toe = make_float3(0.25f, 0.25f, 0.22f); s.shoulder = make_float3(0.35f, 0.35f, 0.35f);
+        s.xtalk = df_m3(1.08f, -0.05f, -0.03f, -0.04f, 1.07f, -0.03f, -0.02f, -0.05f, 1.07f);
+        s.sat = 1.25f; s.subtr = 0.45f;
+        s.shTint = make_float3(-0.03f, -0.01f, 0.06f); s.hiTint = make_float3(0.02f, 0.02f, -0.02f);
+    } else if (id == DF_STOCK_N800) {   // "DV-800 Night": low contrast, green-teal shadows
+        s.slope = make_float3(0.94f, 0.95f, 0.96f); s.offset = make_float3(-0.02f, 0.02f, 0.04f);
+        s.toe = make_float3(0.70f, 0.66f, 0.62f); s.shoulder = make_float3(0.70f, 0.70f, 0.75f);
+        s.xtalk = df_m3(0.92f, 0.06f, 0.02f, 0.03f, 0.93f, 0.04f, 0.02f, 0.06f, 0.92f);
+        s.sat = 0.90f; s.subtr = 0.20f;
+        s.shTint = make_float3(-0.08f, 0.06f, 0.07f); s.hiTint = make_float3(0.06f, 0.03f, -0.05f);
+    } else if (id == DF_STOCK_BLEACH) { // "Bleach Bypass": silver retained, gritty
+        s.slope = make_float3(1.22f, 1.22f, 1.22f); s.toe = df_f3(0.2f); s.shoulder = df_f3(0.25f);
+        s.sat = 0.45f; s.subtr = 0.0f; s.hiTint = make_float3(0.02f, 0.02f, 0.0f);
+    } else if (id == DF_STOCK_XPRO) {   // "Cross Process": cyan shadows, yellow highs
+        s.slope = make_float3(1.12f, 1.06f, 0.84f); s.offset = make_float3(0.0f, 0.06f, -0.08f);
+        s.toe = make_float3(0.25f, 0.30f, 0.45f); s.shoulder = make_float3(0.40f, 0.40f, 0.70f);
+        s.xtalk = df_m3(1.05f, -0.03f, -0.02f, -0.02f, 1.06f, -0.04f, -0.03f, -0.03f, 1.06f);
+        s.sat = 1.20f; s.subtr = 0.35f;
+        s.shTint = make_float3(-0.10f, 0.05f, 0.14f); s.hiTint = make_float3(0.06f, 0.10f, -0.14f);
+    } else if (id == DF_STOCK_BW400) {  // "DV-400 Mono": panchromatic B&W
+        s.slope = df_f3(1.10f); s.toe = df_f3(0.40f); s.shoulder = df_f3(0.45f);
+        s.mono = 1.0f; s.sat = 0.0f; s.subtr = 0.0f;
+    }
+    return s;
+}
+
+__DEVICE__ float df_film_channel(float e, float slope, float offset, float toe, float shoulder, float shT, float hiT) {
+    float y = e * slope + offset;
+    if (y > 0.0f) y = y / (1.0f + shoulder * y / 8.0f);
+    else          y = y / (1.0f - toe * y / 8.0f);
+    float ws = 1.0f - df_smooth(-5.0f, 0.0f, y);
+    float wh = df_smooth(0.0f, 4.0f, y);
+    return y + shT * ws + hiT * wh;
+}
+
+// Film negative character.  Input/Output: scene linear DWG
+//  strength 0..1, contrast / sat multipliers around the stock values
+__DEVICE__ float3 df_film_look(float3 lin, int stockId, float strength, float contrast, float satMul, float warmth) {
+    DFStock s = df_stock(stockId);
+    float3 di = df_di_encode3(lin);
+    float3 e = make_float3(df_stops_from_di(di.x), df_stops_from_di(di.y), df_stops_from_di(di.z));
+    if (s.mono > 0.5f) {
+        float m = 0.25f * e.x + 0.62f * e.y + 0.13f * e.z;
+        e = df_f3(m);
+    }
+    e = df_mul(s.xtalk, e);
+    float3 slope = s.slope * contrast;
+    float3 off = s.offset + make_float3(warmth * 0.08f, 0.0f, -warmth * 0.08f);
+    float3 y = make_float3(df_film_channel(e.x, slope.x, off.x, s.toe.x, s.shoulder.x, s.shTint.x, s.hiTint.x),
+                           df_film_channel(e.y, slope.y, off.y, s.toe.y, s.shoulder.y, s.shTint.y, s.hiTint.y),
+                           df_film_channel(e.z, slope.z, off.z, s.toe.z, s.shoulder.z, s.shTint.z, s.hiTint.z));
+    float3 f = df_di_decode3(make_float3(df_di_from_stops(y.x), df_di_from_stops(y.y), df_di_from_stops(y.z)));
+    if (s.mono > 0.5f) {
+        float Y = df_luma_dwg(f);
+        f = df_f3(Y);
+    } else {
+        f = df_saturation(f, s.sat * satMul);
+        float mx = df_max3(f), mn = df_min3(f);
+        float ch = df_sat01((mx - mn) / (_fabs(mx) + 1.0e-4f));
+        f = f * (1.0f - s.subtr * 0.35f * ch);
+    }
+    if (strength >= 0.999f) return f;
+    return df_di_decode3(df_lerp3(di, df_di_encode3(f), strength));
+}
+
+// ---------------------------------------------------------------------------
+//  Halation / bloom  (energy masks are blurred by the caller)
+// ---------------------------------------------------------------------------
+// bright energy that feeds halation (film: mostly the red-sensitive layer)
+__DEVICE__ float df_halation_energy(float3 lin, float threshold) {
+    float l = 0.55f * lin.x + 0.35f * lin.y + 0.10f * lin.z;
+    float t = DF_MID_GREY * _exp2f(threshold);     // threshold in stops above 18%
+    float k = t * 0.5f;                             // soft knee
+    float x = l - t + k;
+    float e;
+    if (x <= 0.0f) return 0.0f;
+    if (x < 2.0f * k) e = x * x / (4.0f * k);
+    else e = l - t;
+    return e / (1.0f + e / (8.0f * t));            // film saturates: compress huge highlights
+}
+__DEVICE__ float3 df_bloom_energy(float3 lin, float threshold) {
+    float t = DF_MID_GREY * _exp2f(threshold);
+    float3 e = make_float3(_fmaxf(lin.x - t, 0.0f), _fmaxf(lin.y - t, 0.0f), _fmaxf(lin.z - t, 0.0f));
+    float c = 8.0f * t;
+    return make_float3(e.x / (1.0f + e.x / c), e.y / (1.0f + e.y / c), e.z / (1.0f + e.z / c));
+}
+// halation tint from hue (deg): 0 = red, 20 = orange-red, 40 = orange
+__DEVICE__ float3 df_halation_tint(float hueDeg, float sat) {
+    float3 v = df_hue_vector(hueDeg);
+    float3 t = df_f3(1.0f) + v * (1.5f * sat);
+    t = make_float3(_fmaxf(t.x, 0.0f), _fmaxf(t.y, 0.0f), _fmaxf(t.z, 0.0f));
+    return t / _fmaxf(df_max3(t), 1.0e-4f);
+}
+// gaussian sampling pattern (golden angle spiral); i in [0,n)
+// returns offset in pixels (x,y); weight via df_spiral_weight
+__DEVICE__ float2 df_spiral_offset(int i, int n, float radius, float rot) {
+    float r = _sqrtf(((float)i + 0.5f) / (float)n) * radius;
+    float a = (float)i * 2.39996323f + rot;
+    return make_float2(r * _cosf(a), r * _sinf(a));
+}
+__DEVICE__ float df_spiral_weight(int i, int n) {
+    // equal-area spiral already has uniform density -> gaussian weight by radius
+    float rr = ((float)i + 0.5f) / (float)n;      // (r/radius)^2
+    return _expf(-rr * 3.0f);
+}
+
+// ---------------------------------------------------------------------------
+//  Film grain
+// ---------------------------------------------------------------------------
+__DEVICE__ unsigned int df_hash_u(unsigned int x) {
+    x = x ^ (x >> 16); x = x * 0x7feb352du;
+    x = x ^ (x >> 15); x = x * 0x846ca68bu;
+    x = x ^ (x >> 16);
+    return x;
+}
+__DEVICE__ float df_hash2(int x, int y, int s) {
+    unsigned int h = df_hash_u((unsigned int)x * 1597334677u ^ df_hash_u((unsigned int)y * 3812015801u + (unsigned int)s * 2654435761u));
+    return (float)(h & 0x00FFFFFFu) / 16777216.0f;
+}
+// approx. gaussian N(0,1) from 3 uniforms
+__DEVICE__ float df_gauss2(int x, int y, int s) {
+    float a = df_hash2(x, y, s), b = df_hash2(x, y, s + 101), c = df_hash2(x, y, s + 211);
+    return (a + b + c - 1.5f) * 2.0f;
+}
+// value noise with grain size in pixels (>= 0.5)
+__DEVICE__ float df_value_noise(float x, float y, float size, int seed) {
+    if (size <= 1.0f) {
+        float g = df_gauss2((int)x, (int)y, seed);
+        return g;
+    }
+    float fx = x / size, fy = y / size;
+    float ix = _floor(fx), iy = _floor(fy);
+    float tx = fx - ix, ty = fy - iy;
+    tx = tx * tx * (3.0f - 2.0f * tx); ty = ty * ty * (3.0f - 2.0f * ty);
+    int X = (int)ix, Y = (int)iy;
+    float a = df_gauss2(X, Y, seed), b = df_gauss2(X + 1, Y, seed);
+    float c = df_gauss2(X, Y + 1, seed), d = df_gauss2(X + 1, Y + 1, seed);
+    float v = df_lerp(df_lerp(a, b, tx), df_lerp(c, d, tx), ty);
+    // bilinear interpolation lowers the variance; compensate
+    float var = ((1.0f - tx) * (1.0f - tx) + tx * tx) * ((1.0f - ty) * (1.0f - ty) + ty * ty);
+    return v / _sqrtf(_fmaxf(var, 0.25f));
+}
+// two octaves, offset grids to hide lattice
+__DEVICE__ float df_grain_field(float x, float y, float size, int seed) {
+    float a = df_value_noise(x, y, size, seed);
+    float b = df_value_noise(x + 17.31f, y + 5.77f, size * 0.55f + 0.5f, seed + 7919);
+    return (a * 0.75f + b * 0.45f) / 0.87f;
+}
+// grain response: how visible grain is at a given exposure (stops from 18%)
+__DEVICE__ float df_grain_response(float stops, float shadowBias) {
+    float c = -0.6f - shadowBias * 1.5f;
+    float w = _expf(-((stops - c) * (stops - c)) / (2.0f * 2.6f * 2.6f));
+    float hi = 1.0f - df_smooth(3.0f, 6.0f, stops) * 0.7f;
+    return (0.25f + 0.75f * w) * hi;
+}
+// returns grain offset to ADD to DI values
+__DEVICE__ float3 df_grain(float3 di, float px, float py, float amount, float size, float chroma, float shadowBias, int seed) {
+    if (amount <= 0.0f) return df_f3(0.0f);
+    float mono = df_grain_field(px, py, size, seed);
+    float3 col = make_float3(df_grain_field(px, py, size, seed + 1013),
+                             df_grain_field(px, py, size, seed + 2027),
+                             df_grain_field(px, py, size, seed + 3041));
+    float3 n = df_f3(mono) * (1.0f - chroma) + col * chroma;
+    float l = (di.x + di.y + di.z) / 3.0f;
+    float r = df_grain_response(df_stops_from_di(l), shadowBias);
+    return n * (amount * 0.030f * r);
+}
+
+// ---------------------------------------------------------------------------
+//  Output transform: scene linear DWG -> display code values
+// ---------------------------------------------------------------------------
+#define DF_CURVE_FILMIC     0
+#define DF_CURVE_SOFT       1
+#define DF_CURVE_CONTRAST   2
+#define DF_CURVE_WARM       3
+#define DF_CURVE_COOL       4
+#define DF_CURVE_CLIP       5
+
+__DEVICE__ float3 df_gamut_compress(float3 c, float amount) {
+    // pull negative channels back toward luminance (soft)
+    float Y = _fmaxf(df_luma_709(c), 0.0f);
+    float mn = df_min3(c);
+    if (mn >= 0.0f || amount <= 0.0f) return c;
+    float t = Y / (Y - mn + 1.0e-6f);                   // factor that would make min == 0
+    t = df_lerp(1.0f, t, amount);
+    return df_f3(Y) + (c - df_f3(Y)) * t;
+}
+
+__DEVICE__ float3 df_output(float3 lin, int disp, int curve, float contrast, float midPct, float toe,
+                            float whiteStops, float sat, float huePreserve, float gamutAmt) {
+    float3 cm = df_f3(DF_TONE_C);
+    float3 mm = df_f3(1.0f);
+    if (curve == DF_CURVE_SOFT)     cm = df_f3(1.05f);
+    if (curve == DF_CURVE_CONTRAST) cm = df_f3(1.45f);
+    if (curve == DF_CURVE_WARM)   { cm = make_float3(1.32f, 1.30f, 1.40f); mm = make_float3(1.05f, 1.0f, 0.93f); }
+    if (curve == DF_CURVE_COOL)   { cm = make_float3(1.36f, 1.30f, 1.28f); mm = make_float3(0.95f, 1.0f, 1.06f); }
+    cm = cm * contrast;
+    float mid = _powf(df_clamp(midPct, 5.0f, 80.0f) / 100.0f, 2.4f);
+    lin = df_saturation(lin, sat);
+    float3 d;
+    if (curve == DF_CURVE_CLIP) {
+        d = lin * (mid / DF_MID_GREY);
+    } else {
+        float3 pc = make_float3(df_tone_apply(lin.x, cm.x, mid * mm.x, toe, whiteStops),
+                                df_tone_apply(lin.y, cm.y, mid * mm.y, toe, whiteStops),
+                                df_tone_apply(lin.z, cm.z, mid * mm.z, toe, whiteStops));
+        if (huePreserve > 0.0f) {
+            float Y = _fmaxf(df_luma_dwg(lin), 1.0e-6f);
+            float Yt = df_tone_apply(Y, cm.y, mid, toe, whiteStops);
+            float3 lp = lin * (Yt / Y);
+            pc = df_lerp3(pc, lp, huePreserve);
+        }
+        d = pc;
+    }
+    float3 o = df_mul(df_dwg_to_display(disp), d);
+    o = df_gamut_compress(o, gamutAmt);
+    o = df_clamp3(o, 0.0f, 1.0f);
+    return make_float3(df_display_encode(o.x, disp), df_display_encode(o.y, disp), df_display_encode(o.z, disp));
+}
+
+// Rec.709 video -> scene linear DWG: exact inverse of the neutral df_output()
+// (fixed-point refinement of the per-channel approximation)
+__DEVICE__ float3 df_rec709_to_lin_dwg(float3 v) {
+    float3 a = df_rec709_to_lin_dwg_approx(v);
+    float3 x = a;
+    for (int i = 0; i < 4; i++) {
+        float3 y = df_output(x, DF_DISP_REC709_G24, DF_CURVE_FILMIC, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
+        x = x + (a - df_rec709_to_lin_dwg_approx(y));
+    }
+    return x;
+}
+
+// Camera code values -> scene linear DWG
+__DEVICE__ float3 df_camera_to_lin_dwg(float3 rgb, int cam) {
+    if (cam == DF_CAM_REC709) return df_rec709_to_lin_dwg(rgb);
+    int cv = df_cam_curve(cam);
+    float3 lin = make_float3(df_curve_decode(rgb.x, cv), df_curve_decode(rgb.y, cv), df_curve_decode(rgb.z, cv));
+    return df_mul(df_gamut_to_dwg(df_cam_gamut(cam)), lin);
+}
+
+// ---------------------------------------------------------------------------
+//  Inspector: false colour palettes
+// ---------------------------------------------------------------------------
+// IRE false colour on display luma (0..100+)
+__DEVICE__ float3 df_false_color_ire(float ire, float grey) {
+    float3 g = df_f3(grey * 0.85f);
+    if (ire < 2.5f)  return make_float3(0.45f, 0.0f, 0.60f);   // crushed
+    if (ire < 10.0f) return make_float3(0.0f, 0.15f, 0.75f);   // deep shadow
+    if (ire < 20.0f) return make_float3(0.10f, 0.50f, 1.0f);   // shadow detail
+    if (ire < 38.0f) return g;
+    if (ire < 46.0f) return make_float3(0.20f, 0.80f, 0.20f);  // 18% grey
+    if (ire < 52.0f) return g;
+    if (ire < 62.0f) return make_float3(1.0f, 0.55f, 0.75f);   // skin
+    if (ire < 84.0f) return g;
+    if (ire < 93.0f) return make_float3(0.95f, 0.95f, 0.55f);  // bright
+    if (ire < 99.0f) return make_float3(1.0f, 0.80f, 0.0f);    // near clip
+    return make_float3(1.0f, 0.0f, 0.0f);                      // clipped
+}
+// false colour by scene stops relative to 18% grey
+__DEVICE__ float3 df_false_color_stops(float st) {
+    float b = _floor(st + 0.5f);
+    if (b <= -6.0f) return make_float3(0.25f, 0.0f, 0.35f);
+    if (b == -5.0f) return make_float3(0.20f, 0.0f, 0.65f);
+    if (b == -4.0f) return make_float3(0.0f, 0.20f, 0.85f);
+    if (b == -3.0f) return make_float3(0.0f, 0.55f, 1.0f);
+    if (b == -2.0f) return make_float3(0.0f, 0.75f, 0.75f);
+    if (b == -1.0f) return make_float3(0.35f, 0.62f, 0.38f);
+    if (b ==  0.0f) return make_float3(0.15f, 0.88f, 0.15f);
+    if (b ==  1.0f) return make_float3(1.0f, 0.60f, 0.75f);
+    if (b ==  2.0f) return make_float3(0.95f, 0.92f, 0.55f);
+    if (b ==  3.0f) return make_float3(1.0f, 0.80f, 0.0f);
+    if (b ==  4.0f) return make_float3(1.0f, 0.45f, 0.0f);
+    if (b ==  5.0f) return make_float3(1.0f, 0.0f, 0.0f);
+    return make_float3(1.0f, 1.0f, 1.0f);
+}
+// heat map 0..1 (saturation / generic)
+__DEVICE__ float3 df_heat(float t) {
+    t = df_sat01(t);
+    float3 c0 = make_float3(0.05f, 0.05f, 0.25f), c1 = make_float3(0.0f, 0.55f, 0.95f);
+    float3 c2 = make_float3(0.20f, 0.85f, 0.25f), c3 = make_float3(1.0f, 0.85f, 0.0f), c4 = make_float3(1.0f, 0.1f, 0.05f);
+    if (t < 0.25f) return df_lerp3(c0, c1, t / 0.25f);
+    if (t < 0.50f) return df_lerp3(c1, c2, (t - 0.25f) / 0.25f);
+    if (t < 0.75f) return df_lerp3(c2, c3, (t - 0.50f) / 0.25f);
+    return df_lerp3(c3, c4, (t - 0.75f) / 0.25f);
+}
+
+#define DF_INS_OFF          0
+#define DF_INS_FC_IRE       1
+#define DF_INS_FC_STOPS     2
+#define DF_INS_GREY         3
+#define DF_INS_ZONES        4
+#define DF_INS_ZEBRA        5
+#define DF_INS_CLIP         6
+#define DF_INS_RED          7
+#define DF_INS_GREEN        8
+#define DF_INS_BLUE         9
+#define DF_INS_SAT          10
+
+// v: display code values (what you see), stops: scene exposure in stops
+__DEVICE__ float3 df_inspect(float3 v, float stops, int mode, int x, int y, int w, int h,
+                             float zebraHi, float zebraLo, int legend) {
+    float luma = df_luma_709(v);
+    float ire = luma * 100.0f;
+    // legend strip at the bottom 4% of the frame
+    if (legend != 0 && (mode == DF_INS_FC_IRE || mode == DF_INS_FC_STOPS || mode == DF_INS_ZONES) && y > (int)((float)h * 0.955f)) {
+        float u = ((float)x + 0.5f) / (float)w;
+        float3 c;
+        if (mode == DF_INS_FC_IRE) c = df_false_color_ire(u * 105.0f - 2.0f, u);
+        else if (mode == DF_INS_FC_STOPS) c = df_false_color_stops(u * 14.0f - 7.0f);
+        else c = df_f3(_floor(u * 11.0f) / 10.0f);
+        // tick marks
+        float ticks = (mode == DF_INS_FC_IRE) ? 10.5f : ((mode == DF_INS_FC_STOPS) ? 14.0f : 11.0f);
+        float f = df_fract(u * ticks);
+        if (f < 0.012f && y > (int)((float)h * 0.975f)) c = df_f3(0.0f);
+        return c;
+    }
+    if (mode == DF_INS_FC_IRE)   return df_false_color_ire(ire, luma);
+    if (mode == DF_INS_FC_STOPS) return df_false_color_stops(stops);
+    if (mode == DF_INS_GREY)     return df_f3(luma);
+    if (mode == DF_INS_ZONES)    return df_f3(df_clamp(_floor(luma * 10.0f + 0.5f) / 10.0f, 0.0f, 1.0f));
+    if (mode == DF_INS_ZEBRA) {
+        int stripe = ((x + y) / 6) % 2;
+        if (ire >= zebraHi && stripe == 0) return make_float3(1.0f, 0.15f, 0.15f);
+        if (ire <= zebraLo && stripe == 1) return make_float3(0.15f, 0.35f, 1.0f);
+        return v;
+    }
+    if (mode == DF_INS_CLIP) {
+        float3 o = df_f3(luma * 0.35f);
+        int hiR = v.x >= 0.995f ? 1 : 0, hiG = v.y >= 0.995f ? 1 : 0, hiB = v.z >= 0.995f ? 1 : 0;
+        if (hiR + hiG + hiB == 3) return df_f3(1.0f);
+        if (hiR + hiG + hiB > 0) return make_float3((float)hiR, (float)hiG, (float)hiB);
+        if (df_max3(v) <= 0.005f) return make_float3(0.1f, 0.2f, 1.0f);
+        return o;
+    }
+    if (mode == DF_INS_RED)   return df_f3(v.x);
+    if (mode == DF_INS_GREEN) return df_f3(v.y);
+    if (mode == DF_INS_BLUE)  return df_f3(v.z);
+    if (mode == DF_INS_SAT) {
+        float mx = df_max3(v), mn = df_min3(v);
+        float s = (mx - mn) / (mx + 1.0e-4f);
+        return df_heat(s);
+    }
+    return v;
+}
+
+#endif // DAVIFILM_CORE_H
