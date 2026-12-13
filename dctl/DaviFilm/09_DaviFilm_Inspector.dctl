@@ -22,7 +22,7 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p
     if (uiSource == SRC_DI) {
         float3 lin = df_di_decode3(src);
         v = df_output(lin, DF_DISP_REC709_G24, DF_CURVE_FILMIC, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
-        stops = df_stops_from_di(df_di_encode(_fmaxf(df_luma_dwg(lin), 0.0f)));
+        stops = df_stops_from_lin(df_luma_dwg(lin));
     } else {
         v = src;
         float y = df_display_decode(df_luma_709(src), DF_DISP_REC709_G24);

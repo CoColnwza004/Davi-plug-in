@@ -10,6 +10,8 @@ struct DFN_01_DaviFilm_Input {
   int uiCamera = 1;
   float uiExposure = 0.0f;
   static const bool hasSeed = false;
+  static const bool pure = true;
+  void key(std::vector<double>& k) const { k = { (double)uiCamera, (double)uiExposure }; }
   void addSeed(int k) { (void)k; }
   static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {
     { OFX::ChoiceParamDescriptor* d = desc.defineChoiceParam("uiCamera"); d->setLabels("Camera Log", "Camera Log", "Camera Log");
@@ -71,6 +73,8 @@ struct DFN_02_DaviFilm_WhiteBalance {
   float uiGainG = 1.0f;
   float uiGainB = 1.0f;
   static const bool hasSeed = false;
+  static const bool pure = true;
+  void key(std::vector<double>& k) const { k = { (double)uiExposure, (double)uiTemp, (double)uiTint, (double)uiGainR, (double)uiGainG, (double)uiGainB }; }
   void addSeed(int k) { (void)k; }
   static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {
     { OFX::DoubleParamDescriptor* d = desc.defineDoubleParam("uiExposure"); d->setLabels("Exposure Stops", "Exposure Stops", "Exposure Stops");
@@ -136,6 +140,8 @@ struct DFN_03_DaviFilm_Contrast {
   enum { CM_RGB, CM_LUMA };
   int uiMode = 0;
   static const bool hasSeed = false;
+  static const bool pure = true;
+  void key(std::vector<double>& k) const { k = { (double)uiContrast, (double)uiPivot, (double)uiShadows, (double)uiHighlights, (double)uiBlackpt, (double)uiSoftclip, (double)uiMode }; }
   void addSeed(int k) { (void)k; }
   static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {
     { OFX::DoubleParamDescriptor* d = desc.defineDoubleParam("uiContrast"); d->setLabels("Contrast", "Contrast", "Contrast");
@@ -215,6 +221,8 @@ struct DFN_04_DaviFilm_RGB_Mixer {
   enum { VC_ALL, VC_R, VC_G, VC_B };
   int uiView = 0;
   static const bool hasSeed = false;
+  static const bool pure = true;
+  void key(std::vector<double>& k) const { k = { (double)uiRr, (double)uiRg, (double)uiRb, (double)uiGr, (double)uiGg, (double)uiGb, (double)uiBr, (double)uiBg, (double)uiBb, (double)uiPreserve, (double)uiOffR, (double)uiOffG, (double)uiOffB, (double)uiConR, (double)uiConG, (double)uiConB, (double)uiMono, (double)uiView }; }
   void addSeed(int k) { (void)k; }
   static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {
     { OFX::DoubleParamDescriptor* d = desc.defineDoubleParam("uiRr"); d->setLabels("Red from Red", "Red from Red", "Red from Red");
@@ -353,6 +361,8 @@ struct DFN_05_DaviFilm_Color_Separation {
   float uiML = 0.0f;
   float uiGsat = 1.0f;
   static const bool hasSeed = false;
+  static const bool pure = true;
+  void key(std::vector<double>& k) const { k = { (double)uiRH, (double)uiRS, (double)uiRL, (double)uiYH, (double)uiYS, (double)uiYL, (double)uiGH, (double)uiGS, (double)uiGL, (double)uiCH, (double)uiCS, (double)uiCL, (double)uiBH, (double)uiBS, (double)uiBL, (double)uiMH, (double)uiMS, (double)uiML, (double)uiGsat }; }
   void addSeed(int k) { (void)k; }
   static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {
     { OFX::DoubleParamDescriptor* d = desc.defineDoubleParam("uiRH"); d->setLabels("Red Hue", "Red Hue", "Red Hue");
@@ -472,6 +482,8 @@ struct DFN_06_DaviFilm_Tone {
   float uiVib = 0.0f;
   float uiDensity = 0.0f;
   static const bool hasSeed = false;
+  static const bool pure = true;
+  void key(std::vector<double>& k) const { k = { (double)uiShHue, (double)uiShAmt, (double)uiMidHue, (double)uiMidAmt, (double)uiHiHue, (double)uiHiAmt, (double)uiBalance, (double)uiFade, (double)uiSat, (double)uiVib, (double)uiDensity }; }
   void addSeed(int k) { (void)k; }
   static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {
     { OFX::DoubleParamDescriptor* d = desc.defineDoubleParam("uiShHue"); d->setLabels("Shadow Hue", "Shadow Hue", "Shadow Hue");
@@ -569,6 +581,8 @@ struct DFN_07_DaviFilm_FilmLook {
   float uiSplit = 0.5f;
   float uiBoost = 2.0f;
   static const bool hasSeed = true;
+  static const bool pure = false;
+  void key(std::vector<double>& k) const { k = { (double)uiStock, (double)uiStrength, (double)uiExposure, (double)uiContrast, (double)uiSat, (double)uiWarmth, (double)uiHalAmt, (double)uiHalRad, (double)uiHalThr, (double)uiHalHue, (double)uiBloomAmt, (double)uiBloomRad, (double)uiBloomThr, (double)uiGrainAmt, (double)uiGrainSize, (double)uiGrainChroma, (double)uiGrainShadow, (double)uiSeed, (double)uiView, (double)uiSplit, (double)uiBoost }; }
   void addSeed(int k) { uiSeed = (int)(((unsigned)uiSeed + (unsigned)k) % 1000003u); }
   static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {
     { OFX::ChoiceParamDescriptor* d = desc.defineChoiceParam("uiStock"); d->setLabels("Film Stock", "Film Stock", "Film Stock");
@@ -694,8 +708,8 @@ struct DFN_07_DaviFilm_FilmLook {
 // ---- parameters bundled so helper functions can use them ---------------------
 typedef struct {
     int stock; float strength, expo, contrast, sat, warmth;
-    int halOn; float halAmt, halRad, halThr, halHue;
-    int bloomOn; float bloomAmt, bloomRad, bloomThr;
+    int halOn; float halAmt, halRad, halThr, halHue, halT;
+    int bloomOn; float bloomAmt, bloomRad, bloomThr, bloomT;
     float grainAmt, grainSize, grainChroma, grainShadow; int seed;
     int view; float split, boost;
 } DFXP;
@@ -710,6 +724,7 @@ __DEVICE__ DFXP dfx_make(int stock, float strength, float expoStops, float contr
     P.stock = stock; P.strength = strength; P.expo = _exp2f(expoStops); P.contrast = contrast; P.sat = sat; P.warmth = warmth;
     P.halAmt = halAmt; P.halRad = halRad; P.halThr = halThr; P.halHue = halHue;
     P.bloomAmt = bloomAmt; P.bloomRad = bloomRad; P.bloomThr = bloomThr;
+    P.halT = df_halation_threshold(halThr); P.bloomT = df_halation_threshold(bloomThr);
     P.grainAmt = grainAmt; P.grainSize = grainSize; P.grainChroma = grainChroma; P.grainShadow = grainShadow; P.seed = seed;
     P.view = view; P.split = split; P.boost = boost;
     P.halOn = (halAmt > 0.0f || view == 7) ? 1 : 0;
@@ -721,8 +736,8 @@ __DEVICE__ DFXP dfx_make(int stock, float strength, float expoStops, float contr
                             uiBloomAmt, uiBloomRad, uiBloomThr, uiGrainAmt, uiGrainSize, uiGrainChroma, uiGrainShadow, uiSeed, uiView, uiSplit, uiBoost)
 
 // bright energy of one (neighbouring) source pixel
-__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy(df_di_decode3(s) * P.expo, P.halThr); }
-__DEVICE__ float3 dfx_bloom_energy(DFXP P, float3 s) { return df_bloom_energy(df_di_decode3(s) * P.expo, P.bloomThr); }
+__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy_t(df_di_decode3(s) * P.expo, P.halT); }
+__DEVICE__ float3 dfx_bloom_energy(DFXP P, float3 s) { return df_bloom_energy_t(df_di_decode3(s) * P.expo, P.bloomT); }
 
 // everything after the blur: film, grain and the analysis views
 __DEVICE__ float3 dfx_finish(DFXP P, float3 srcDI, float halo, float3 bloom, int x, int y, int w, int h)
@@ -732,7 +747,7 @@ __DEVICE__ float3 dfx_finish(DFXP P, float3 srcDI, float halo, float3 bloom, int
         float st;
         if (y < h / 2) st = (u < 0.333f) ? -3.0f : ((u < 0.666f) ? 0.0f : 3.0f);
         else st = u * 12.0f - 6.0f;
-        float3 c = df_f3(df_di_from_stops(st));
+        float3 c = df_f3(df_di_from_true_stops(st));
         return c + df_grain(c, (float)x, (float)y, P.grainAmt * P.boost * 0.5f, P.grainSize, P.grainChroma, P.grainShadow, P.seed);
     }
     float3 haloC = df_halation_tint(P.halHue, 1.0f) * (halo * P.halAmt);
@@ -754,7 +769,7 @@ __DEVICE__ float3 dfx_finish(DFXP P, float3 srcDI, float halo, float3 bloom, int
     if (P.view == 3) return df_di_encode3(bloomC * P.boost);             // bloom only
     if (P.view == 4) return df_f3(DF_DI_MID) + grain * P.boost;          // grain only
     if (P.view == 6) return df_f3(DF_DI_MID) + (outDI - df_di_encode3(filmNoFx)) * P.boost;   // difference
-    if (P.view == 7) return df_di_encode3(df_f3(df_halation_energy(lin, P.halThr) * P.boost)); // mask
+    if (P.view == 7) return df_di_encode3(df_f3(df_halation_energy_t(lin, P.halT) * P.boost)); // mask
     if (P.view == 8) return df_di_encode3(filmNoFx);                     // look without effects
     return outDI;
 }
@@ -822,6 +837,8 @@ struct DFN_08_DaviFilm_Output {
   float uiHuep = 0.25f;
   float uiGamut = 1.0f;
   static const bool hasSeed = false;
+  static const bool pure = true;
+  void key(std::vector<double>& k) const { k = { (double)uiDisplay, (double)uiCurve, (double)uiContrast, (double)uiMidpct, (double)uiToe, (double)uiWhite, (double)uiSat, (double)uiHuep, (double)uiGamut }; }
   void addSeed(int k) { (void)k; }
   static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {
     { OFX::ChoiceParamDescriptor* d = desc.defineChoiceParam("uiDisplay"); d->setLabels("Display", "Display", "Display");
@@ -910,6 +927,8 @@ struct DFN_09_DaviFilm_Inspector {
   float uiZlo = 3.0f;
   float uiSplit = 0.0f;
   static const bool hasSeed = false;
+  static const bool pure = false;
+  void key(std::vector<double>& k) const { k = { (double)uiMode, (double)uiSource, (double)uiLegend, (double)uiZhi, (double)uiZlo, (double)uiSplit }; }
   void addSeed(int k) { (void)k; }
   static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {
     { OFX::ChoiceParamDescriptor* d = desc.defineChoiceParam("uiMode"); d->setLabels("View", "View", "View");
@@ -972,7 +991,7 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p
     if (uiSource == SRC_DI) {
         float3 lin = df_di_decode3(src);
         v = df_output(lin, DF_DISP_REC709_G24, DF_CURVE_FILMIC, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
-        stops = df_stops_from_di(df_di_encode(_fmaxf(df_luma_dwg(lin), 0.0f)));
+        stops = df_stops_from_lin(df_luma_dwg(lin));
     } else {
         v = src;
         float y = df_display_decode(df_luma_709(src), DF_DISP_REC709_G24);
@@ -1002,6 +1021,8 @@ struct DFN_DaviFilm_Grain {
   float uiSplit = 0.5f;
   float uiBoost = 2.0f;
   static const bool hasSeed = true;
+  static const bool pure = false;
+  void key(std::vector<double>& k) const { k = { (double)uiAmt, (double)uiSize, (double)uiChroma, (double)uiShadow, (double)uiSeed, (double)uiView, (double)uiSplit, (double)uiBoost }; }
   void addSeed(int k) { uiSeed = (int)(((unsigned)uiSeed + (unsigned)k) % 1000003u); }
   static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {
     { OFX::DoubleParamDescriptor* d = desc.defineDoubleParam("uiAmt"); d->setLabels("Grain Amount", "Grain Amount", "Grain Amount");
@@ -1061,7 +1082,7 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p
         float st;
         if (p_Y < p_Height / 2) st = (u < 0.333f) ? -3.0f : ((u < 0.666f) ? 0.0f : 3.0f);
         else st = u * 12.0f - 6.0f;
-        src = df_f3(df_di_from_stops(st));
+        src = df_f3(df_di_from_true_stops(st));
     }
     float3 g = df_grain(src, (float)p_X, (float)p_Y, uiAmt, uiSize, uiChroma, uiShadow, uiSeed);
     if (uiView == GV_ONLY) return df_f3(DF_DI_MID) + g * uiBoost;
@@ -1094,6 +1115,8 @@ struct DFN_DaviFilm_Halation {
   float uiSplit = 0.5f;
   float uiBoost = 2.0f;
   static const bool hasSeed = false;
+  static const bool pure = false;
+  void key(std::vector<double>& k) const { k = { (double)uiHalAmt, (double)uiHalRad, (double)uiHalThr, (double)uiHalHue, (double)uiHalSat, (double)uiBloomAmt, (double)uiBloomRad, (double)uiView, (double)uiSplit, (double)uiBoost }; }
   void addSeed(int k) { (void)k; }
   static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {
     { OFX::DoubleParamDescriptor* d = desc.defineDoubleParam("uiHalAmt"); d->setLabels("Halation Amount", "Halation Amount", "Halation Amount");
@@ -1154,7 +1177,7 @@ struct DFN_DaviFilm_Halation {
 
 
 typedef struct {
-    int halOn; float halAmt, halRad, halThr, halHue, halSat;
+    int halOn; float halAmt, halRad, halThr, halHue, halSat, halT, bloomT;
     int bloomOn; float bloomAmt, bloomRad;
     int seed; int view; float split, boost;
 } DFXP;
@@ -1166,13 +1189,14 @@ __DEVICE__ DFXP dfx_make(float halAmt, float halRad, float halThr, float halHue,
     P.halAmt = halAmt; P.halRad = halRad; P.halThr = halThr; P.halHue = halHue; P.halSat = halSat;
     P.bloomAmt = bloomAmt; P.bloomRad = bloomRad; P.seed = 0;
     P.view = view; P.split = split; P.boost = boost;
+    P.halT = df_halation_threshold(halThr); P.bloomT = df_halation_threshold(halThr + 0.5f);
     P.halOn = 1; P.bloomOn = (bloomAmt > 0.0f) ? 1 : 0;
     return P;
 }
 #define DFX_PARAMS dfx_make(uiHalAmt, uiHalRad, uiHalThr, uiHalHue, uiHalSat, uiBloomAmt, uiBloomRad, uiView, uiSplit, uiBoost)
 
-__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy(df_di_decode3(s), P.halThr); }
-__DEVICE__ float3 dfx_bloom_energy(DFXP P, float3 s) { return df_bloom_energy(df_di_decode3(s), P.halThr + 0.5f); }
+__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy_t(df_di_decode3(s), P.halT); }
+__DEVICE__ float3 dfx_bloom_energy(DFXP P, float3 s) { return df_bloom_energy_t(df_di_decode3(s), P.bloomT); }
 
 __DEVICE__ float3 dfx_finish(DFXP P, float3 srcDI, float halo, float3 bloom, int x, int y, int w, int h)
 {
@@ -1186,7 +1210,7 @@ __DEVICE__ float3 dfx_finish(DFXP P, float3 srcDI, float halo, float3 bloom, int
         return (x < sx) ? srcDI : outDI;
     }
     if (P.view == 2) return df_di_encode3((haloC + bloomC) * P.boost);
-    if (P.view == 3) return df_di_encode3(df_f3(df_halation_energy(lin, P.halThr) * P.boost));
+    if (P.view == 3) return df_di_encode3(df_f3(df_halation_energy_t(lin, P.halT) * P.boost));
     if (P.view == 4) return df_f3(DF_DI_MID) + (outDI - srcDI) * P.boost;
     return outDI;
 }
@@ -1256,6 +1280,8 @@ struct DFN_DaviFilm_RapidGrade {
   int uiView = 0;
   float uiSplit = 0.5f;
   static const bool hasSeed = true;
+  static const bool pure = false;
+  void key(std::vector<double>& k) const { k = { (double)uiCam, (double)uiExposure, (double)uiTemp, (double)uiTint, (double)uiContrast, (double)uiShadows, (double)uiHighlights, (double)uiSat, (double)uiStock, (double)uiStrength, (double)uiHalAmt, (double)uiHalRad, (double)uiGrainAmt, (double)uiGrainSize, (double)uiSeed, (double)uiDisplay, (double)uiCurve, (double)uiView, (double)uiSplit }; }
   void addSeed(int k) { uiSeed = (int)(((unsigned)uiSeed + (unsigned)k) % 1000003u); }
   static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {
     { OFX::ChoiceParamDescriptor* d = desc.defineChoiceParam("uiCam"); d->setLabels("Camera Log", "Camera Log", "Camera Log");
@@ -1395,7 +1421,7 @@ struct DFN_DaviFilm_RapidGrade {
 typedef struct {
     int cam; float expo, temp, tint, contrast, shadows, highlights, sat;
     int stock; float strength;
-    int halOn; float halAmt, halRad;
+    int halOn; float halAmt, halRad, halT;
     int bloomOn; float bloomRad;
     float grainAmt, grainSize; int seed;
     int display, curve, view; float split;
@@ -1408,7 +1434,7 @@ __DEVICE__ DFXP dfx_make(int cam, float expoStops, float temp, float tint, float
     DFXP P;
     P.cam = cam; P.expo = _exp2f(expoStops); P.temp = temp; P.tint = tint; P.contrast = contrast;
     P.shadows = shadows; P.highlights = highlights; P.sat = sat; P.stock = stock; P.strength = strength;
-    P.halAmt = halAmt; P.halRad = halRad; P.halOn = (halAmt > 0.0f) ? 1 : 0;
+    P.halAmt = halAmt; P.halRad = halRad; P.halOn = (halAmt > 0.0f) ? 1 : 0; P.halT = df_halation_threshold(2.0f);
     P.bloomOn = 0; P.bloomRad = 1.0f;
     P.grainAmt = grainAmt; P.grainSize = grainSize; P.seed = seed;
     P.display = display; P.curve = curve; P.view = view; P.split = split;
@@ -1418,7 +1444,7 @@ __DEVICE__ DFXP dfx_make(int cam, float expoStops, float temp, float tint, float
                             uiHalAmt, uiHalRad, uiGrainAmt, uiGrainSize, uiSeed, uiDisplay, uiCurve, uiView, uiSplit)
 
 // halation energy from a neighbouring camera pixel (white balance skipped for speed)
-__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy(df_camera_to_lin_dwg(s, P.cam) * P.expo, 2.0f); }
+__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy_t(df_camera_to_lin_dwg(s, P.cam) * P.expo, P.halT); }
 __DEVICE__ float3 dfx_bloom_energy(DFXP P, float3 s) { return df_f3(0.0f); }
 
 __DEVICE__ float3 dfx_finish(DFXP P, float3 cam, float halo, float3 bloom, int x, int y, int w, int h)
@@ -1439,14 +1465,14 @@ __DEVICE__ float3 dfx_finish(DFXP P, float3 cam, float halo, float3 bloom, int x
         if (x == sx || x == sx + 1) return df_f3(0.75f);
         return (x < sx) ? cam : disp;
     }
-    if (P.view == 2) return df_output(haloC * 2.0f, P.display, DF_CURVE_FILMIC, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
-    if (P.view == 3) return df_output(df_di_decode3(df_f3(DF_DI_MID) + g * 2.0f), P.display, DF_CURVE_FILMIC, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
+    if (P.view == 2) return df_output(haloC * 2.0f, P.display, P.curve, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
+    if (P.view == 3) return df_output(df_di_decode3(df_f3(DF_DI_MID) + g * 2.0f), P.display, P.curve, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
     if (P.view >= 4) {
         int m = DF_INS_FC_IRE;
         if (P.view == 5) m = DF_INS_FC_STOPS;
         if (P.view == 6) m = DF_INS_GREY;
         if (P.view == 7) m = DF_INS_ZEBRA;
-        float st = df_stops_from_di(df_di_encode(_fmaxf(df_luma_dwg(df_di_decode3(fdi)), 0.0f)));
+        float st = df_stops_from_lin(df_luma_dwg(df_di_decode3(fdi)));
         return df_inspect(disp, st, m, x, y, w, h, 95.0f, 3.0f, 1);
     }
     return disp;

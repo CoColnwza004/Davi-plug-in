@@ -2,6 +2,10 @@
 
 ![node tree](DaviFilm_PowerGrade_NodeTree.png)
 
+> **ทางลัด:** ถ้าไม่จำเป็นต้องแยกโหนด ใช้ **DaviFilm All-in-One** (หมวด *DaviFilm* ใน Effects) ใส่โหนดเดียวได้เลย
+> ทำงานเหมือน PowerGrade ทั้งชุดและเร็วกว่ามาก — ดู [docs/ALL_IN_ONE.md](../docs/ALL_IN_ONE.md)
+> ส่วนโหนดแยกด้านล่างย้ายไปอยู่หมวด **DaviFilm Nodes**
+
 PowerGrade นี้ประกอบด้วย 9 node ต่อกันแบบ serial
 ระหว่าง node 01 ถึง 08 ภาพจะอยู่ในพื้นที่ทำงาน **DaVinci Wide Gamut / DaVinci Intermediate** (log แบบ scene-referred)
 ซึ่งทำให้ทุก node ทำงานแบบ "แสงจริง" ไม่ว่าจะมาจากกล้องไหน และ node 08 จะ **คืนภาพเป็นสีปกติ (Rec.709)** ตอนท้าย
@@ -26,7 +30,7 @@ PowerGrade นี้ประกอบด้วย 9 node ต่อกันแ�
 ## ขั้นที่ 2 — ใส่เอฟเฟกต์ลงแต่ละ node
 
 ### แบบ OFX (ใช้ได้ทั้ง Free และ Studio)
-เปิดแผง **Effects** → หมวด **DaviFilm** → ลากลง node ตามลำดับ:
+เปิดแผง **Effects** → หมวด **DaviFilm Nodes** → ลากลง node ตามลำดับ:
 
 | Node | Effect | ตั้งค่าเริ่มต้นที่ควรเช็ก |
 |---|---|---|

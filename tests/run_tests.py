@@ -85,7 +85,12 @@ if host:
         pid = "com.davifilm." + fn[:-5]
         o = os.path.join(TMP, "ofx_" + fn + ".pfm")
         srcpfm = src
-        r = subprocess.run([host, "render", pid, srcpfm, o, "0"], capture_output=True, text=True)
+        extra = []
+        if "FilmLook" in fn or "RapidGrade" in fn:
+            # grain patterns differ by design (OFX grain plates vs DCTL per-pixel hash): compare without grain
+            extra = ["uiGrainAmt=0"]
+            dout = dctl(fn, src, uiGrainAmt=0)
+        r = subprocess.run([host, "render", pid, srcpfm, o, "0"] + extra, capture_output=True, text=True)
         if r.returncode:
             check(False, f"OFX {pid}: render ({r.stderr.strip()})"); continue
         a, b = ti.read_pfm(o), ti.read_pfm(dout)
@@ -93,8 +98,17 @@ if host:
         err = np.abs(a - b)
         if spatial:
             check(np.median(err) < 2e-3 and err.mean() < 0.01, f"OFX {pid}: matches DCTL (gaussian vs spiral blur, mean err {err.mean():.4f})")
-        else:
+        elif "Grain" in fn:
+            # the OFX grain reads pre-rendered grain plates (fast), the DCTL hashes per pixel:
+            # different random pattern, same picture and same grain strength
+            g0, g1 = a - ti.read_pfm(src), b - ti.read_pfm(src)
+            check(abs(a.mean() - b.mean()) < 2e-3 and 0.85 < g0.std() / g1.std() < 1.15,
+                  f"OFX {pid}: same grain strength as DCTL (std {g0.std():.4f} vs {g1.std():.4f})")
+        elif "Inspector" in fn:
             check(err.max() < 1e-4, f"OFX {pid}: identical to DCTL (max err {err.max():.2e})")
+        else:
+            # colour nodes run through a 3D LUT baked from the DCTL code (exact where a LUT would not be)
+            check(err.max() < 5e-3 and err.mean() < 5e-4, f"OFX {pid}: matches DCTL (3D LUT, max err {err.max():.1e}, mean {err.mean():.1e})")
 else:
     print("[5] OFX test skipped (set OFX_TEST_HOST and OFX_PLUGIN_PATH)")
 

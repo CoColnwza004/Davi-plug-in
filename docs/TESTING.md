@@ -1,0 +1,82 @@
+# การทดสอบ DaviFilm (v1.1)
+
+ทุก tool ถูกทดสอบโดยการ **render ภาพจริงผ่าน OFX host** (ตัวโหลด plug-in แบบเดียวกับที่โปรแกรมตัดต่อใช้)
+แล้ววัดค่าพิกเซลที่ออกมา ไม่ใช่แค่เช็กว่าโหลดผ่าน
+
+> ยังไม่ได้ทดสอบภายใน DaVinci Resolve ตัวจริง (เครื่องทดสอบเป็น Linux ไม่มีจอ/GPU)
+> ผลด้านล่างคือผลจาก host ทดสอบ ซึ่งเรียก plug-in ผ่าน OFX API เดียวกัน
+
+## วิธีรันเอง
+
+```bash
+cmake -S ofx -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
+tests/ofxhost/build_host.sh build/_deps/openfx-src build/testhost   # ต้องมี libexpat
+export OFX_TEST_HOST=$PWD/build/testhost/ofxtesthost OFX_PLUGIN_PATH=$PWD/build/bundle
+python3 tests/run_tests.py          # DCTL == OFX ทุก node
+python3 tests/test_tools.py         # ทุก tool ทุก parameter + ความเร็ว (--quick = ข้าม E/F)
+```
+
+CI (GitHub Actions) รันชุดนี้ทุกครั้งที่ push ทั้งบน Linux และ macOS (Apple Silicon)
+
+## สิ่งที่ทดสอบ (`tests/test_tools.py`)
+
+| ส่วน | ทดสอบอะไร |
+|---|---|
+| **A  All-in-One = ต่อ node แยก** | ภาพจาก All-in-One ต้องตรงกับการต่อ DCTL 01→08 ทีละ node (ไม่มี halation: max err 0.0027, เปิดทุกส่วน: 0.0045, มี halation: mean err 0.0011 เพราะ blur ต่างวิธีเล็กน้อย) |
+| **B  ทุกส่วนทำงานจริง** | ปรับแต่ละส่วนแล้ววัดว่าภาพเปลี่ยนไปในทิศที่ถูก เช่น Temp อุ่นขึ้น → R/B เพิ่ม, Contrast ↑ → ห่างจาก mid gray มากขึ้น, Saturation 0 → ขาวดำ, Halation → มีแสงแดงรอบจุดสว่าง, threshold สูงขึ้น → glow น้อยลง, Grain → มี noise ขนาด/ความแรงตามที่ตั้ง, ปิด Enable → ส่วนนั้นไม่มีผล |
+| **C  ทุก View** | ทั้ง 19 View render ได้และให้ผลที่ถูกต้อง เช่น False Color Stops บอก stop ถูก (±0.25), Zebra ขึ้นเฉพาะที่เกินค่า, Grey = ภาพขาวดำ, Split แบ่งที่ตำแหน่งที่ตั้ง |
+| **D  Node แยก / RapidGrade** | ครบ 13 plug-in, RapidGrade / Halation / Grain ตรงกับ DCTL ของตัวเอง ทุก View ของ RapidGrade render ได้ |
+| **E  ความทนทาน** | ทุก parameter ที่ค่า min และ max, ทุกตัวเลือกในเมนู (All-in-One 257 แบบ, RapidGrade 74, FilmLook 59 ฯลฯ) ต้องไม่มี NaN/Inf; ภาพขนาดแปลก 1×1, 7×3, 333×77, 2×600 ทุก View |
+| **F  ความเร็ว** | วัดเวลา render HD และ 4K |
+
+ผลล่าสุด: **153 ผ่าน, 0 ไม่ผ่าน** และ `run_tests.py`: **ALL PASSED**
+
+## Bug ที่เจอจากการทดสอบและแก้แล้ว
+
+- **False Color Stops** อ่านค่าเพี้ยน ~1 stop ในส่วนมืดมาก (เพราะ DaVinci Intermediate ไม่ใช่ log ล้วนในส่วนมืด) → คำนวณ stop จากค่า linear จริง
+- **Halation threshold**: ตั้ง threshold สูงขึ้นแต่ไฟที่สว่างมาก ๆ กลับ glow มากขึ้น → แก้เพดานพลังงานให้คงที่
+- **Grain test card**: แถบ stop ในการ์ดไม่ตรงกับ stop จริง → แก้แล้ว
+- **Render พร้อมกันหลายเฟรม** (Resolve ทำแบบนี้): เดิมใช้ buffer ร่วมกัน อาจทำให้ภาพเพี้ยน → แต่ละ render มี buffer ของตัวเอง
+- **False Color / Zebra กระพริบเป็นจุดเมื่อมี grain** → View วัดแสงอ่านภาพก่อนใส่ grain (Greyscale / ช่องสี ยังเห็น grain)
+
+## ความเร็ว (ก่อน → หลัง optimize)
+
+เครื่องทดสอบ: CPU 4 threads, เวลารวมการ copy ภาพของ host แล้ว (ใน Resolve จริงจะเร็ว/ช้ากว่านี้ตามเครื่อง)
+
+| Node | เดิม HD | ใหม่ HD | เดิม 4K | ใหม่ 4K |
+|---|---|---|---|---|
+| 01 Input | 36 ms | 17 ms | 250 ms | 100 ms |
+| 07 FilmLook | 259 ms | 57 ms | 1147 ms | 252 ms |
+| 08 Output | 153 ms | 34 ms | 688 ms | 165 ms |
+| Grain | 145 ms | 22 ms | — | — |
+| Halation | 80 ms | 40 ms | — | — |
+| RapidGrade | 434 ms | 94 ms | 1921 ms | 377 ms |
+| **ต่อ node 01–08 แบบเดิม** | **~665 ms** | — | **~3.7 s** | — |
+| **All-in-One (ทุกอย่างใน node เดียว)** | — | **95 ms** | — | **389 ms** |
+
+→ ทั้ง chain เร็วขึ้นประมาณ **7 เท่า**
+
+ระหว่างลาก slider (HD, All-in-One):
+
+| สถานการณ์ | ms/เฟรม |
+|---|---|
+| เล่นภาพปกติ | ~94 |
+| ลาก Contrast / Temp (ต้องสร้าง LUT ใหม่) | ~121 |
+| ลาก Halation Amount | ~93 |
+| เฟรมแรกหลังเปิด (cold) | ~270 |
+
+### ทำไมเร็วขึ้น
+
+- สีทั้งหมด (WB, contrast, mixer, tone, film, output) ถูกรวมเป็น **3D LUT 65³** สร้างใหม่เฉพาะตอนค่าเปลี่ยน
+  จุดที่ LUT ไม่แม่นพอ (ขอบ gamut, สีอิ่มจัด) จะคำนวณตรงแทน จึงไม่เสียความแม่นยำ
+- Halation / Bloom blur บนภาพย่อแล้วขยายกลับ (ผลเหมือนเดิม ใช้เวลาน้อยลงมาก)
+- Grain ใช้ plate noise ที่สร้างครั้งเดียว แล้วเลื่อนตำแหน่งต่อเฟรม
+- ส่วนที่ปิดหรือค่าเป็นกลางจะถูกข้าม
+- Thread pool ถาวร ไม่ต้องสร้าง thread ใหม่ทุกเฟรม และ LUT ใช้ร่วมกันทุก instance
+
+### ถ้ายังกระตุก
+
+- Playback → Render Cache → **Smart** หรือคลิกขวา node → **Render Cache Color Output**
+- ใช้ **Proxy / Optimized Media** หรือลด Timeline Proxy Resolution เป็น Half/Quarter
+- ปิด Grain / Halation ระหว่างเกรด แล้วเปิดตอน render
+- DaVinci Resolve **Studio**: ใช้ DCTL (รันบน GPU) แทน OFX จะลื่นที่สุด

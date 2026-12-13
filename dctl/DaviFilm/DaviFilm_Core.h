@@ -87,8 +87,13 @@ __DEVICE__ float3 df_di_encode3(float3 c) { return make_float3(df_di_encode(c.x)
 
 // "Stops" relative to 18% grey, measured through the DI curve
 // (log above ~ -6 stops, linear toe below -> negative values are safe)
+// NOTE: DI is log2(x + 0.0075), so these two are exact around grey but drift in deep
+// shadows - fine for the film model; use df_stops_from_lin / df_di_from_true_stops to measure
 __DEVICE__ float df_stops_from_di(float t) { return (t - DF_DI_MID) / DF_DI_STOP; }
+// true exposure in stops relative to 18% grey (for false colour / test cards)
+__DEVICE__ float df_stops_from_lin(float lin) { return _log2f(_fmaxf(lin, 1.0e-6f) / DF_MID_GREY); }
 __DEVICE__ float df_di_from_stops(float s) { return s * DF_DI_STOP + DF_DI_MID; }
+__DEVICE__ float df_di_from_true_stops(float s) { return df_di_encode(DF_MID_GREY * _exp2f(s)); }
 
 // ---------------------------------------------------------------------------
 //  Camera log curves  ->  scene linear
@@ -647,22 +652,31 @@ __DEVICE__ float3 df_film_look(float3 lin, int stockId, float strength, float co
 //  Halation / bloom  (energy masks are blurred by the caller)
 // ---------------------------------------------------------------------------
 // bright energy that feeds halation (film: mostly the red-sensitive layer)
-__DEVICE__ float df_halation_energy(float3 lin, float threshold) {
+// halation / bloom saturate towards this much energy (linear, ~5 stops over grey),
+// whatever the threshold - so a higher threshold always means less glow
+#define DF_HAL_CAP 5.76f
+// t = linear threshold (df_halation_threshold), precomputed once per frame
+__DEVICE__ float df_halation_threshold(float thresholdStops) { return DF_MID_GREY * _exp2f(thresholdStops); }
+__DEVICE__ float df_halation_energy_t(float3 lin, float t) {
     float l = 0.55f * lin.x + 0.35f * lin.y + 0.10f * lin.z;
-    float t = DF_MID_GREY * _exp2f(threshold);     // threshold in stops above 18%
     float k = t * 0.5f;                             // soft knee
     float x = l - t + k;
     float e;
     if (x <= 0.0f) return 0.0f;
     if (x < 2.0f * k) e = x * x / (4.0f * k);
     else e = l - t;
-    return e / (1.0f + e / (8.0f * t));            // film saturates: compress huge highlights
+    return e / (1.0f + e / DF_HAL_CAP);            // film saturates: compress huge highlights
 }
-__DEVICE__ float3 df_bloom_energy(float3 lin, float threshold) {
-    float t = DF_MID_GREY * _exp2f(threshold);
+__DEVICE__ float df_halation_energy(float3 lin, float thresholdStops) {
+    return df_halation_energy_t(lin, df_halation_threshold(thresholdStops));
+}
+__DEVICE__ float3 df_bloom_energy_t(float3 lin, float t) {
     float3 e = make_float3(_fmaxf(lin.x - t, 0.0f), _fmaxf(lin.y - t, 0.0f), _fmaxf(lin.z - t, 0.0f));
-    float c = 8.0f * t;
+    float c = DF_HAL_CAP;
     return make_float3(e.x / (1.0f + e.x / c), e.y / (1.0f + e.y / c), e.z / (1.0f + e.z / c));
+}
+__DEVICE__ float3 df_bloom_energy(float3 lin, float thresholdStops) {
+    return df_bloom_energy_t(lin, df_halation_threshold(thresholdStops));
 }
 // halation tint from hue (deg): 0 = red, 20 = orange-red, 40 = orange
 __DEVICE__ float3 df_halation_tint(float hueDeg, float sat) {
@@ -697,10 +711,11 @@ __DEVICE__ float df_hash2(int x, int y, int s) {
     unsigned int h = df_hash_u((unsigned int)x * 1597334677u ^ df_hash_u((unsigned int)y * 3812015801u + (unsigned int)s * 2654435761u));
     return (float)(h & 0x00FFFFFFu) / 16777216.0f;
 }
-// approx. gaussian N(0,1) from 3 uniforms
+// approx. gaussian N(0,1): sum of 3 uniforms taken from ONE hash (3 x 10 bits)
 __DEVICE__ float df_gauss2(int x, int y, int s) {
-    float a = df_hash2(x, y, s), b = df_hash2(x, y, s + 101), c = df_hash2(x, y, s + 211);
-    return (a + b + c - 1.5f) * 2.0f;
+    unsigned int h = df_hash_u((unsigned int)x * 1597334677u ^ df_hash_u((unsigned int)y * 3812015801u + (unsigned int)s * 2654435761u));
+    float a = (float)(h & 1023u), b = (float)((h >> 10) & 1023u), c = (float)((h >> 20) & 1023u);
+    return ((a + b + c + 1.5f) * 0.0009765625f - 1.5f) * 2.0f;
 }
 // value noise with grain size in pixels (>= 0.5)
 __DEVICE__ float df_value_noise(float x, float y, float size, int seed) {
@@ -766,8 +781,9 @@ __DEVICE__ float3 df_gamut_compress(float3 c, float amount) {
     return df_f3(Y) + (c - df_f3(Y)) * t;
 }
 
-__DEVICE__ float3 df_output(float3 lin, int disp, int curve, float contrast, float midPct, float toe,
-                            float whiteStops, float sat, float huePreserve, float gamutAmt) {
+// Output transform, part 1: scene linear DWG -> display linear RGB (tone mapped, before gamut mapping)
+__DEVICE__ float3 df_output_tonemap(float3 lin, int disp, int curve, float contrast, float midPct, float toe,
+                                    float whiteStops, float sat, float huePreserve) {
     float3 cm = df_f3(DF_TONE_C);
     float3 mm = df_f3(1.0f);
     if (curve == DF_CURVE_SOFT)     cm = df_f3(1.05f);
@@ -792,10 +808,22 @@ __DEVICE__ float3 df_output(float3 lin, int disp, int curve, float contrast, flo
         }
         d = pc;
     }
-    float3 o = df_mul(df_dwg_to_display(disp), d);
-    o = df_gamut_compress(o, gamutAmt);
+    return df_mul(df_dwg_to_display(disp), d);
+}
+// display linear, gamut mapped (not yet clipped)
+__DEVICE__ float3 df_output_linear(float3 lin, int disp, int curve, float contrast, float midPct, float toe,
+                                   float whiteStops, float sat, float huePreserve, float gamutAmt) {
+    return df_gamut_compress(df_output_tonemap(lin, disp, curve, contrast, midPct, toe, whiteStops, sat, huePreserve), gamutAmt);
+}
+// Output transform, part 2: clip + display encoding (gamma / sRGB curve)
+__DEVICE__ float3 df_output_encode(float3 o, int disp) {
     o = df_clamp3(o, 0.0f, 1.0f);
     return make_float3(df_display_encode(o.x, disp), df_display_encode(o.y, disp), df_display_encode(o.z, disp));
+}
+// Output transform: scene linear DWG -> display code values
+__DEVICE__ float3 df_output(float3 lin, int disp, int curve, float contrast, float midPct, float toe,
+                            float whiteStops, float sat, float huePreserve, float gamutAmt) {
+    return df_output_encode(df_output_linear(lin, disp, curve, contrast, midPct, toe, whiteStops, sat, huePreserve, gamutAmt), disp);
 }
 
 // Rec.709 video -> scene linear DWG: exact inverse of the neutral df_output()

@@ -34,8 +34,8 @@ DEFINE_UI_PARAMS(uiBoost, View Boost, DCTLUI_SLIDER_FLOAT, 2.0, 1.0, 10.0, 0.1)
 // ---- parameters bundled so helper functions can use them ---------------------
 typedef struct {
     int stock; float strength, expo, contrast, sat, warmth;
-    int halOn; float halAmt, halRad, halThr, halHue;
-    int bloomOn; float bloomAmt, bloomRad, bloomThr;
+    int halOn; float halAmt, halRad, halThr, halHue, halT;
+    int bloomOn; float bloomAmt, bloomRad, bloomThr, bloomT;
     float grainAmt, grainSize, grainChroma, grainShadow; int seed;
     int view; float split, boost;
 } DFXP;
@@ -50,6 +50,7 @@ __DEVICE__ DFXP dfx_make(int stock, float strength, float expoStops, float contr
     P.stock = stock; P.strength = strength; P.expo = _exp2f(expoStops); P.contrast = contrast; P.sat = sat; P.warmth = warmth;
     P.halAmt = halAmt; P.halRad = halRad; P.halThr = halThr; P.halHue = halHue;
     P.bloomAmt = bloomAmt; P.bloomRad = bloomRad; P.bloomThr = bloomThr;
+    P.halT = df_halation_threshold(halThr); P.bloomT = df_halation_threshold(bloomThr);
     P.grainAmt = grainAmt; P.grainSize = grainSize; P.grainChroma = grainChroma; P.grainShadow = grainShadow; P.seed = seed;
     P.view = view; P.split = split; P.boost = boost;
     P.halOn = (halAmt > 0.0f || view == 7) ? 1 : 0;
@@ -61,8 +62,8 @@ __DEVICE__ DFXP dfx_make(int stock, float strength, float expoStops, float contr
                             uiBloomAmt, uiBloomRad, uiBloomThr, uiGrainAmt, uiGrainSize, uiGrainChroma, uiGrainShadow, uiSeed, uiView, uiSplit, uiBoost)
 
 // bright energy of one (neighbouring) source pixel
-__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy(df_di_decode3(s) * P.expo, P.halThr); }
-__DEVICE__ float3 dfx_bloom_energy(DFXP P, float3 s) { return df_bloom_energy(df_di_decode3(s) * P.expo, P.bloomThr); }
+__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy_t(df_di_decode3(s) * P.expo, P.halT); }
+__DEVICE__ float3 dfx_bloom_energy(DFXP P, float3 s) { return df_bloom_energy_t(df_di_decode3(s) * P.expo, P.bloomT); }
 
 // everything after the blur: film, grain and the analysis views
 __DEVICE__ float3 dfx_finish(DFXP P, float3 srcDI, float halo, float3 bloom, int x, int y, int w, int h)
@@ -72,7 +73,7 @@ __DEVICE__ float3 dfx_finish(DFXP P, float3 srcDI, float halo, float3 bloom, int
         float st;
         if (y < h / 2) st = (u < 0.333f) ? -3.0f : ((u < 0.666f) ? 0.0f : 3.0f);
         else st = u * 12.0f - 6.0f;
-        float3 c = df_f3(df_di_from_stops(st));
+        float3 c = df_f3(df_di_from_true_stops(st));
         return c + df_grain(c, (float)x, (float)y, P.grainAmt * P.boost * 0.5f, P.grainSize, P.grainChroma, P.grainShadow, P.seed);
     }
     float3 haloC = df_halation_tint(P.halHue, 1.0f) * (halo * P.halAmt);
@@ -94,7 +95,7 @@ __DEVICE__ float3 dfx_finish(DFXP P, float3 srcDI, float halo, float3 bloom, int
     if (P.view == 3) return df_di_encode3(bloomC * P.boost);             // bloom only
     if (P.view == 4) return df_f3(DF_DI_MID) + grain * P.boost;          // grain only
     if (P.view == 6) return df_f3(DF_DI_MID) + (outDI - df_di_encode3(filmNoFx)) * P.boost;   // difference
-    if (P.view == 7) return df_di_encode3(df_f3(df_halation_energy(lin, P.halThr) * P.boost)); // mask
+    if (P.view == 7) return df_di_encode3(df_f3(df_halation_energy_t(lin, P.halT) * P.boost)); // mask
     if (P.view == 8) return df_di_encode3(filmNoFx);                     // look without effects
     return outDI;
 }

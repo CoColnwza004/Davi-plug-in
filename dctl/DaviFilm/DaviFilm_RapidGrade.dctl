@@ -29,7 +29,7 @@ DEFINE_UI_PARAMS(uiSplit, Split Position, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 1.0, 0.
 typedef struct {
     int cam; float expo, temp, tint, contrast, shadows, highlights, sat;
     int stock; float strength;
-    int halOn; float halAmt, halRad;
+    int halOn; float halAmt, halRad, halT;
     int bloomOn; float bloomRad;
     float grainAmt, grainSize; int seed;
     int display, curve, view; float split;
@@ -42,7 +42,7 @@ __DEVICE__ DFXP dfx_make(int cam, float expoStops, float temp, float tint, float
     DFXP P;
     P.cam = cam; P.expo = _exp2f(expoStops); P.temp = temp; P.tint = tint; P.contrast = contrast;
     P.shadows = shadows; P.highlights = highlights; P.sat = sat; P.stock = stock; P.strength = strength;
-    P.halAmt = halAmt; P.halRad = halRad; P.halOn = (halAmt > 0.0f) ? 1 : 0;
+    P.halAmt = halAmt; P.halRad = halRad; P.halOn = (halAmt > 0.0f) ? 1 : 0; P.halT = df_halation_threshold(2.0f);
     P.bloomOn = 0; P.bloomRad = 1.0f;
     P.grainAmt = grainAmt; P.grainSize = grainSize; P.seed = seed;
     P.display = display; P.curve = curve; P.view = view; P.split = split;
@@ -52,7 +52,7 @@ __DEVICE__ DFXP dfx_make(int cam, float expoStops, float temp, float tint, float
                             uiHalAmt, uiHalRad, uiGrainAmt, uiGrainSize, uiSeed, uiDisplay, uiCurve, uiView, uiSplit)
 
 // halation energy from a neighbouring camera pixel (white balance skipped for speed)
-__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy(df_camera_to_lin_dwg(s, P.cam) * P.expo, 2.0f); }
+__DEVICE__ float dfx_halo_energy(DFXP P, float3 s) { return df_halation_energy_t(df_camera_to_lin_dwg(s, P.cam) * P.expo, P.halT); }
 __DEVICE__ float3 dfx_bloom_energy(DFXP P, float3 s) { return df_f3(0.0f); }
 
 __DEVICE__ float3 dfx_finish(DFXP P, float3 cam, float halo, float3 bloom, int x, int y, int w, int h)
@@ -73,14 +73,14 @@ __DEVICE__ float3 dfx_finish(DFXP P, float3 cam, float halo, float3 bloom, int x
         if (x == sx || x == sx + 1) return df_f3(0.75f);
         return (x < sx) ? cam : disp;
     }
-    if (P.view == 2) return df_output(haloC * 2.0f, P.display, DF_CURVE_FILMIC, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
-    if (P.view == 3) return df_output(df_di_decode3(df_f3(DF_DI_MID) + g * 2.0f), P.display, DF_CURVE_FILMIC, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
+    if (P.view == 2) return df_output(haloC * 2.0f, P.display, P.curve, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
+    if (P.view == 3) return df_output(df_di_decode3(df_f3(DF_DI_MID) + g * 2.0f), P.display, P.curve, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f, 1.0f);
     if (P.view >= 4) {
         int m = DF_INS_FC_IRE;
         if (P.view == 5) m = DF_INS_FC_STOPS;
         if (P.view == 6) m = DF_INS_GREY;
         if (P.view == 7) m = DF_INS_ZEBRA;
-        float st = df_stops_from_di(df_di_encode(_fmaxf(df_luma_dwg(df_di_decode3(fdi)), 0.0f)));
+        float st = df_stops_from_lin(df_luma_dwg(df_di_decode3(fdi)));
         return df_inspect(disp, st, m, x, y, w, h, 95.0f, 3.0f, 1);
     }
     return disp;

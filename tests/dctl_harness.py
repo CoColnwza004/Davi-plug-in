@@ -102,7 +102,8 @@ def compile_run(path, inp, outp, overrides):
     cpp = os.path.join(BUILD, f"{key}.cpp"); exe = os.path.join(BUILD, key)
     if not os.path.exists(exe):
         open(cpp, "w").write(code)
-        cmd = ["g++", "-std=c++14", "-O2", "-fopenmp", "-Wall", "-Wextra", "-Wno-unused-parameter",
+        omp = ["-Wno-unknown-pragmas"] if sys.platform == "darwin" else ["-fopenmp"]   # Apple clang: no OpenMP
+        cmd = [os.environ.get("CXX", "g++"), "-std=c++14", "-O2"] + omp + ["-Wall", "-Wextra", "-Wno-unused-parameter",
                "-Wno-unused-function", "-Werror", "-Wshadow", "-I", COMPAT, "-I", DCTL_DIR, cpp, "-o", exe]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode:

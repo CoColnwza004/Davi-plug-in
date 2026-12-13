@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(DaviFilmOFX VERSION 1.0.0 LANGUAGES CXX)
+project(DaviFilmOFX VERSION 1.1.0 LANGUAGES CXX)
 
 # The OpenFX 1.4 support library uses dynamic exception specifications -> C++14
 set(CMAKE_CXX_STANDARD 14)
@@ -51,7 +51,7 @@ else()
   set(GEN_SRC "")
 endif()
 
-add_library(DaviFilm MODULE src/DaviFilmOFX.cpp ${OFX_SUPPORT_SRC} ${GEN_SRC})
+add_library(DaviFilm MODULE src/DaviFilmOFX.cpp src/DaviFilmAllInOne.cpp ${OFX_SUPPORT_SRC} ${GEN_SRC})
 target_include_directories(DaviFilm PRIVATE
   ${GEN_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src ${DCTL_DIR}
   ${OFX_SDK_DIR}/include ${OFX_SDK_DIR}/Support/include ${OFX_SDK_DIR}/Support/Library)

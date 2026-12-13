@@ -21,7 +21,10 @@ LINUX
 
 หลังติดตั้ง
   เปิด DaVinci Resolve -> หน้า Color -> กด Effects (มุมขวาบน) -> หมวด "DaviFilm"
-  ลาก "DaviFilm RapidGrade" ใส่ node แล้วเลือก Camera Log ให้ตรงกล้อง
+  ลาก "DaviFilm All-in-One" ใส่ node เดียว แล้วเลือก Camera Log ให้ตรงกล้อง
+  (ทุกเครื่องมืออยู่ในตัวเดียว: WB, Contrast, RGB, Tone, Film, Halation, Grain, Output, False color)
+  หรือใช้ "DaviFilm RapidGrade" ถ้าอยากได้ปุ่มน้อย ๆ
+  โหนดแยกทีละตัวสำหรับ PowerGrade อยู่ในหมวด "DaviFilm Nodes"
 
 ตัวติดตั้งจะลงให้ครบ: ปลั๊กอิน OFX + DCTL + LUT
 คู่มือเพิ่มเติม: โฟลเดอร์ docs และ PowerGrade

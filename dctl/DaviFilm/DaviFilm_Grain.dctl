@@ -22,7 +22,7 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p
         float st;
         if (p_Y < p_Height / 2) st = (u < 0.333f) ? -3.0f : ((u < 0.666f) ? 0.0f : 3.0f);
         else st = u * 12.0f - 6.0f;
-        src = df_f3(df_di_from_stops(st));
+        src = df_f3(df_di_from_true_stops(st));
     }
     float3 g = df_grain(src, (float)p_X, (float)p_Y, uiAmt, uiSize, uiChroma, uiShadow, uiSeed);
     if (uiView == GV_ONLY) return df_f3(DF_DI_MID) + g * uiBoost;

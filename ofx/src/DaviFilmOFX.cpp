@@ -1,20 +1,22 @@
 // =============================================================================
 //  DaviFilm OFX  -  OpenFX plug-in bundle for DaVinci Resolve (and other hosts)
 //
-//  Every DaviFilm DCTL becomes one OFX effect in the "DaviFilm" category.
-//  The colour code is the DCTL code itself (see tools/gen_ofx_nodes.py):
-//    * per-pixel nodes call the DCTL transform() directly
-//    * halation / bloom nodes replace the DCTL's GPU spiral sampling with an
-//      exact-sigma separable gaussian (3x box blur) - same look, much faster
-//      on the CPU, and the grain is animated automatically per frame.
+//  Group "DaviFilm"        : DaviFilm All-in-One (every tool in one node)
+//                            DaviFilm RapidGrade
+//  Group "DaviFilm Nodes"  : one effect per DCTL, for the node-by-node PowerGrade
+//
+//  The colour code is the DCTL code itself (DaviFilm_Core.h, the .dctl bodies
+//  via tools/gen_ofx_nodes.py).  Speed (see df_fast.h / df_engine.h):
+//    * colour-only nodes are baked into a 3D LUT when a parameter changes
+//    * spatial nodes (film look, halation, grain, RapidGrade, All-in-One) run
+//      on the DaviFilm engine: LUT colour stages, reduced-grid blur, row grain
+//    * one persistent thread pool for everything
 // =============================================================================
 #include <algorithm>
-#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <memory>
 #include <string>
-#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -23,156 +25,126 @@
 #include "dctl_compat.h"
 #include "DaviFilm_Core.h"
 #include "df_nodes.inc"
-
-#define DF_VERSION_MAJOR 1
-#define DF_VERSION_MINOR 0
+#include "df_engine.h"
+#include "DaviFilmOFX.h"
 
 namespace {
 
 // ---------------------------------------------------------------------------
-//  helpers
-// ---------------------------------------------------------------------------
-template <class F>
-void parallelFor(int n, F&& f) {
-    unsigned nt = std::max(1u, std::thread::hardware_concurrency());
-    if (n < 64 || nt == 1) { for (int i = 0; i < n; i++) f(i); return; }
-    std::atomic<int> next(0);
-    std::vector<std::thread> pool;
-    for (unsigned t = 0; t < nt; t++)
-        pool.emplace_back([&]() {
-            for (;;) {
-                int start = next.fetch_add(16);
-                if (start >= n) break;
-                int end = std::min(n, start + 16);
-                for (int i = start; i < end; i++) f(i);
-            }
-        });
-    for (auto& th : pool) th.join();
-}
-
-// one box blur pass (radius r) along x or y, C interleaved channels
-void boxPass(std::vector<float>& buf, std::vector<float>& tmp, int w, int h, int C, int r, bool horizontal) {
-    if (r <= 0) return;
-    tmp.resize(buf.size());
-    const float inv = 1.0f / (float)(2 * r + 1);
-    int lines = horizontal ? h : w, len = horizontal ? w : h;
-    parallelFor(lines, [&](int line) {
-        auto idx = [&](int i) -> size_t {
-            i = i < 0 ? 0 : (i >= len ? len - 1 : i);
-            return horizontal ? ((size_t)line * w + i) * C : ((size_t)i * w + line) * C;
-        };
-        for (int c = 0; c < C; c++) {
-            float acc = 0.0f;
-            for (int i = -r; i <= r; i++) acc += buf[idx(i) + c];
-            for (int i = 0; i < len; i++) {
-                tmp[idx(i) + c] = acc * inv;
-                acc += buf[idx(i + r + 1) + c] - buf[idx(i - r) + c];
-            }
-        }
-    });
-    buf.swap(tmp);
-}
-
-// gaussian blur approximated by 3 box blurs with matching variance
-void gaussianBlur(std::vector<float>& buf, int w, int h, int C, float sigma) {
-    if (sigma < 0.5f) return;
-    const int n = 3;
-    float wIdeal = std::sqrt(12.0f * sigma * sigma / n + 1.0f);
-    int wl = (int)std::floor(wIdeal); if (wl % 2 == 0) wl--;
-    int wu = wl + 2;
-    float mIdeal = (12.0f * sigma * sigma - n * wl * wl - 4.0f * n * wl - 3.0f * n) / (-4.0f * wl - 4.0f);
-    int m = (int)std::round(mIdeal);
-    std::vector<float> tmp;
-    for (int i = 0; i < n; i++) {
-        int r = ((i < m ? wl : wu) - 1) / 2;
-        boxPass(buf, tmp, w, h, C, r, true);
-        boxPass(buf, tmp, w, h, C, r, false);
-    }
-}
-
-// float RGB frame, row 0 = top of the picture (DCTL convention)
-struct Frame {
-    int w = 0, h = 0;
-    std::vector<float> rgb;
-};
-
-// ---------------------------------------------------------------------------
-//  processing: per-pixel nodes run the DCTL transform() directly
+//  the spatial DCTL nodes mapped onto the engine
 // ---------------------------------------------------------------------------
 template <class N>
-void processPixels(N& node, const Frame& src, Frame& dst, std::false_type /*textured*/) {
-    parallelFor(src.h, [&](int y) {
-        for (int x = 0; x < src.w; x++) {
-            size_t i = ((size_t)y * src.w + x) * 3;
-            float3 c = node.transform(src.w, src.h, x, y, src.rgb[i], src.rgb[i + 1], src.rgb[i + 2]);
-            dst.rgb[i] = c.x; dst.rgb[i + 1] = c.y; dst.rgb[i + 2] = c.z;
-        }
-    });
+bool dfMakePipe(const N&, DFPipe&, float) { return false; }
+
+bool dfMakePipe(const DFN_07_DaviFilm_FilmLook& n, DFPipe& P, float renderScale) {
+    const float expo = _exp2f(n.uiExposure);
+    if (expo != 1.0f) {
+        P.grade.name = "filmlook.expo";
+        P.grade.fn = [expo](float3 c) { return df_di_encode3(df_di_decode3(c) * expo); };
+        P.grade.key = {(double)expo};
+    }
+    const int stock = n.uiStock;
+    const float st = n.uiStrength, co = n.uiContrast, sa = n.uiSat, wa = n.uiWarmth;
+    P.film.name = "film";
+    P.film.fn = [=](float3 d) { return df_di_encode3(df_film_look(df_di_decode3(d), stock, st, co, sa, wa)); };
+    P.film.key = {(double)stock, st, co, sa, wa};
+    const bool card = n.uiView == 5;
+    P.halOn = n.uiHalAmt > 0.0f && !card;
+    P.halAmt = n.uiHalAmt; P.halRad = n.uiHalRad; P.halThr = n.uiHalThr; P.halHue = n.uiHalHue; P.halSat = 1.0f;
+    P.bloomOn = n.uiBloomAmt > 0.0f && !card;
+    P.bloomAmt = n.uiBloomAmt; P.bloomRad = n.uiBloomRad; P.bloomThr = n.uiBloomThr;
+    P.grainOn = true; P.grainAmt = n.uiGrainAmt; P.grainSize = std::max(0.5f, n.uiGrainSize * renderScale);
+    P.grainChroma = n.uiGrainChroma; P.grainShadow = n.uiGrainShadow; P.seed = n.uiSeed;
+    P.cardGrainScale = n.uiBoost * 0.5f;
+    P.view = n.uiView;                                   // FilmLook views == engine views 0..8
+    P.split = n.uiSplit; P.boost = n.uiBoost;
+    return true;
 }
 
-// spatial nodes: energy -> gaussian blur -> DCTL dfx_finish()
-template <class N>
-void processPixels(N& node, const Frame& src, Frame& dst, std::true_type /*textured*/) {
-    auto P = node.dfx_params();
-    const int W = src.w, H = src.h;
-    const size_t n = (size_t)W * H;
-    std::vector<float> halo, bloom;
-    auto px = [&](size_t i) { return make_float3(src.rgb[i * 3], src.rgb[i * 3 + 1], src.rgb[i * 3 + 2]); };
-    if (P.halOn) {
-        halo.resize(n);
-        parallelFor(H, [&](int y) { for (int x = 0; x < W; x++) { size_t i = (size_t)y * W + x; halo[i] = node.dfx_halo_energy(P, px(i)); } });
-        // spiral weights exp(-3 r^2/R^2) == gaussian with sigma = R / sqrt(6)
-        gaussianBlur(halo, W, H, 1, P.halRad * 0.01f * (float)W * 0.40825f);
-    }
-    if (P.bloomOn) {
-        bloom.resize(n * 3);
-        parallelFor(H, [&](int y) {
-            for (int x = 0; x < W; x++) {
-                size_t i = (size_t)y * W + x;
-                float3 e = node.dfx_bloom_energy(P, px(i));
-                bloom[i * 3] = e.x; bloom[i * 3 + 1] = e.y; bloom[i * 3 + 2] = e.z;
-            }
-        });
-        gaussianBlur(bloom, W, H, 3, P.bloomRad * 0.01f * (float)W * 0.40825f);
-    }
-    parallelFor(H, [&](int y) {
-        for (int x = 0; x < W; x++) {
-            size_t i = (size_t)y * W + x;
-            float hv = halo.empty() ? 0.0f : halo[i];
-            float3 bv = bloom.empty() ? df_f3(0.0f) : make_float3(bloom[i * 3], bloom[i * 3 + 1], bloom[i * 3 + 2]);
-            float3 c = node.dfx_finish(P, px(i), hv, bv, x, y, W, H);
-            dst.rgb[i * 3] = c.x; dst.rgb[i * 3 + 1] = c.y; dst.rgb[i * 3 + 2] = c.z;
-        }
-    });
+bool dfMakePipe(const DFN_DaviFilm_Halation& n, DFPipe& P, float) {
+    P.halOn = true;
+    P.halAmt = n.uiHalAmt; P.halRad = n.uiHalRad; P.halThr = n.uiHalThr; P.halHue = n.uiHalHue; P.halSat = n.uiHalSat;
+    P.bloomOn = n.uiBloomAmt > 0.0f;
+    P.bloomAmt = n.uiBloomAmt; P.bloomRad = n.uiBloomRad; P.bloomThr = n.uiHalThr + 0.5f;
+    P.haloViewWithBloom = true;
+    static const int views[] = {DV_FINAL, DV_SPLIT, DV_HALO, DV_MASK, DV_DIFF};
+    P.view = views[std::min(std::max(n.uiView, 0), 4)];
+    P.split = n.uiSplit; P.boost = n.uiBoost;
+    return true;
+}
+
+bool dfMakePipe(const DFN_DaviFilm_Grain& n, DFPipe& P, float renderScale) {
+    P.grainOn = true; P.grainAmt = n.uiAmt; P.grainSize = std::max(0.5f, n.uiSize * renderScale);
+    P.grainChroma = n.uiChroma; P.grainShadow = n.uiShadow; P.seed = n.uiSeed;
+    P.cardGrainScale = 1.0f;
+    static const int views[] = {DV_FINAL, DV_SPLIT, DV_GRAIN, DV_CARD};
+    P.view = views[std::min(std::max(n.uiView, 0), 3)];
+    P.split = n.uiSplit; P.boost = n.uiBoost;
+    return true;
+}
+
+bool dfMakePipe(const DFN_DaviFilm_RapidGrade& n, DFPipe& P, float renderScale) {
+    const int cam = n.uiCam;
+    const float expo = _exp2f(n.uiExposure), temp = n.uiTemp, tint = n.uiTint, con = n.uiContrast;
+    const float sh = n.uiShadows, hi = n.uiHighlights, sat = n.uiSat;
+    P.grade.name = "rapid.grade";
+    P.grade.fn = [=](float3 c) {
+        float3 lin = df_white_balance(df_camera_to_lin_dwg(c, cam) * expo, temp, tint);
+        float3 di = df_contrast(df_di_encode3(lin), con, DF_DI_MID, sh, hi, 0.0f, 0.0f, 0);
+        return df_di_encode3(df_saturation(df_di_decode3(di), sat));
+    };
+    P.grade.key = {(double)cam, expo, temp, tint, con, sh, hi, sat};
+    // halation is fed by the exposed camera light (before the grade), as in the DCTL
+    P.energySrc.name = "camera.expo";
+    P.energySrc.fn = [=](float3 c) { return df_di_encode3(df_camera_to_lin_dwg(c, cam) * expo); };
+    P.energySrc.key = {(double)cam, expo};
+    const int stock = n.uiStock;
+    const float strength = n.uiStrength;
+    P.film.name = "film";
+    P.film.fn = [=](float3 d) { return df_di_encode3(df_film_look(df_di_decode3(d), stock, strength, 1.0f, 1.0f, 0.0f)); };
+    P.film.key = {(double)stock, strength, 1.0, 1.0, 0.0};
+    const int disp = n.uiDisplay, curve = n.uiCurve;
+    P.output.name = "tonemap";
+    P.output.fn = [=](float3 d) {
+        return df_output_tonemap(df_di_decode3(d), disp, curve, 1.0f, 42.0f, DF_TONE_TOE, DF_TONE_WHITE, 1.0f, 0.25f);
+    };
+    P.output.key = {(double)disp, (double)curve, 1.0, 42.0, DF_TONE_TOE, DF_TONE_WHITE, 1.0, 0.25};
+    P.output.encode = disp;
+    P.output.gamut = 1.0f;
+    P.halOn = n.uiHalAmt > 0.0f;
+    P.halAmt = n.uiHalAmt; P.halRad = n.uiHalRad; P.halThr = 2.0f; P.halHue = 12.0f; P.halSat = 1.0f;
+    P.grainOn = true; P.grainAmt = n.uiGrainAmt; P.grainSize = std::max(0.5f, n.uiGrainSize * renderScale);
+    P.grainChroma = 0.3f; P.grainShadow = 0.0f; P.seed = n.uiSeed;
+    static const int views[] = {DV_FINAL, DV_SPLIT, DV_HALO, DV_GRAIN, DV_FC_IRE, DV_FC_STOPS, DV_GREY, DV_ZEBRA};
+    P.view = views[std::min(std::max(n.uiView, 0), 7)];
+    P.split = n.uiSplit; P.boost = 2.0f;
+    P.legend = true; P.zebraHi = 95.0f; P.zebraLo = 3.0f;
+    return true;
+}
+
+// the Output node: tone map in a LUT, gamut mapping + display encoding per pixel
+bool dfMakePipe(const DFN_08_DaviFilm_Output& n, DFPipe& P, float) {
+    const int disp = n.uiDisplay, curve = n.uiCurve;
+    const float co = n.uiContrast, mid = n.uiMidpct, toe = n.uiToe, wh = n.uiWhite, sa = n.uiSat, hp = n.uiHuep;
+    P.output.name = "tonemap";
+    P.output.fn = [=](float3 d) { return df_output_tonemap(df_di_decode3(d), disp, curve, co, mid, toe, wh, sa, hp); };
+    P.output.key = {(double)disp, (double)curve, co, mid, toe, wh, sa, hp};
+    P.output.encode = disp;
+    P.output.gamut = n.uiGamut;
+    return true;
 }
 
 // ---------------------------------------------------------------------------
-//  OFX effect instance
+//  OFX effect for a generated DCTL node
 // ---------------------------------------------------------------------------
 const char* kAnimateGrain = "dfAnimateGrain";
 
 template <class N>
-class DFEffect : public OFX::ImageEffect {
+class DFEffect : public DFEffectBase {
 public:
-    explicit DFEffect(OfxImageEffectHandle h) : OFX::ImageEffect(h) {
-        dstClip_ = fetchClip(kOfxImageEffectOutputClipName);
-        srcClip_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
-    }
-
-    void getRegionsOfInterest(const OFX::RegionsOfInterestArguments& args, OFX::RegionOfInterestSetter& rois) override {
-        // spatial effects need the whole frame
-        rois.setRegionOfInterest(*srcClip_, srcClip_->getRegionOfDefinition(args.time));
-    }
+    explicit DFEffect(OfxImageEffectHandle h) : DFEffectBase(h) {}
 
     void render(const OFX::RenderArguments& args) override {
-        std::unique_ptr<OFX::Image> dst(dstClip_->fetchImage(args.time));
-        std::unique_ptr<OFX::Image> src(srcClip_->fetchImage(args.time));
-        if (!dst || !src) OFX::throwSuiteStatusException(kOfxStatFailed);
-        if (src->getPixelDepth() != OFX::eBitDepthFloat || dst->getPixelDepth() != OFX::eBitDepthFloat)
-            OFX::throwSuiteStatusException(kOfxStatErrImageFormat);
-        const int sc = src->getPixelComponents() == OFX::ePixelComponentRGBA ? 4 : 3;
-        const int dc = dst->getPixelComponents() == OFX::ePixelComponentRGBA ? 4 : 3;
-
         N node;
         node.fetch(*this, args.time);
         if (N::hasSeed) {
@@ -180,40 +152,28 @@ public:
             fetchBooleanParam(kAnimateGrain)->getValueAtTime(args.time, animate);
             if (animate) node.addSeed((int)std::floor(args.time) * 7919);
         }
-
-        const OfxRectI b = src->getBounds();
-        Frame in;
-        in.w = b.x2 - b.x1; in.h = b.y2 - b.y1;
-        if (in.w <= 0 || in.h <= 0) return;
-        in.rgb.resize((size_t)in.w * in.h * 3);
-        parallelFor(in.h, [&](int ty) {                 // OFX rows go bottom-up -> flip
-            const float* p = (const float*)src->getPixelAddress(b.x1, b.y2 - 1 - ty);
-            float* q = &in.rgb[(size_t)ty * in.w * 3];
-            for (int x = 0; x < in.w; x++) { q[x * 3] = p[x * sc]; q[x * 3 + 1] = p[x * sc + 1]; q[x * 3 + 2] = p[x * sc + 2]; }
-        });
-        Frame out = in;
-        processPixels(node, in, out, std::integral_constant<bool, N::textured>());
-
-        const OfxRectI& rw = args.renderWindow;
-        const OfxRectI db = dst->getBounds();
-        int x1 = std::max(rw.x1, std::max(db.x1, b.x1)), x2 = std::min(rw.x2, std::min(db.x2, b.x2));
-        int y1 = std::max(rw.y1, std::max(db.y1, b.y1)), y2 = std::min(rw.y2, std::min(db.y2, b.y2));
-        if (x1 >= x2 || y1 >= y2) return;
-        parallelFor(y2 - y1, [&](int j) {
-            int y = y1 + j, ty = b.y2 - 1 - y;
-            float* d = (float*)dst->getPixelAddress(x1, y);
-            const float* s = (const float*)src->getPixelAddress(x1, y);
-            const float* o = &out.rgb[((size_t)ty * out.w + (x1 - b.x1)) * 3];
-            for (int x = 0; x < x2 - x1; x++) {
-                d[x * dc] = o[x * 3]; d[x * dc + 1] = o[x * 3 + 1]; d[x * dc + 2] = o[x * 3 + 2];
-                if (dc == 4) d[x * dc + 3] = (sc == 4) ? s[x * sc + 3] : 1.0f;
-            }
-        });
+        DFPipe P;
+        if (dfMakePipe(node, P, (float)args.renderScale.x)) renderPipe(args, P);
+        else renderPerPixel(args, node, std::integral_constant<bool, N::textured>());
     }
 
 private:
-    OFX::Clip* dstClip_;
-    OFX::Clip* srcClip_;
+    // spatial (textured) nodes all run on the engine (dfMakePipe above)
+    void renderPerPixel(const OFX::RenderArguments&, N&, std::true_type) { OFX::throwSuiteStatusException(kOfxStatFailed); }
+
+    void renderPerPixel(const OFX::RenderArguments& args, N& node, std::false_type) {
+        if (N::pure) {
+            // colour-only node: one 3D LUT lookup per pixel (exact where a LUT is not accurate)
+            DFStage st;
+            st.name = N::file();
+            st.fn = [node](float3 c) mutable { return node.transform(0, 0, 0, 0, c.x, c.y, c.z); };
+            node.key(st.key);
+            auto lut = luts_.get(0, st);
+            renderPixels(args, [&](int, int, int, int, float3 c) { return dfLutOr(*lut, c, st.fn); });
+        } else {
+            renderPixels(args, [&](int x, int y, int w, int h, float3 c) { return node.transform(w, h, x, y, c.x, c.y, c.z); });
+        }
+    }
 };
 
 std::string pluginIdFor(const char* file) {
@@ -223,45 +183,20 @@ std::string pluginIdFor(const char* file) {
     return "com.davifilm." + s;
 }
 
-// ---------------------------------------------------------------------------
-//  factory
-// ---------------------------------------------------------------------------
 template <class N>
 class DFFactory : public OFX::PluginFactoryHelper<DFFactory<N>> {
 public:
     DFFactory() : OFX::PluginFactoryHelper<DFFactory<N>>(pluginIdFor(N::file()), DF_VERSION_MAJOR, DF_VERSION_MINOR) {}
     void load() override {}
-    void unload() override {}
+    void unload() override { DFThreadPool::get().shutdown(); }
 
     void describe(OFX::ImageEffectDescriptor& desc) override {
-        desc.setLabels(N::label(), N::label(), N::label());
-        desc.setPluginGrouping("DaviFilm");
-        desc.setPluginDescription(N::description());
-        desc.addSupportedContext(OFX::eContextFilter);
-        desc.addSupportedContext(OFX::eContextGeneral);
-        desc.addSupportedBitDepth(OFX::eBitDepthFloat);
-        desc.setSingleInstance(false);
-        desc.setHostFrameThreading(false);
-        desc.setSupportsMultiResolution(false);
-        desc.setSupportsTiles(false);
-        desc.setTemporalClipAccess(false);
-        desc.setRenderTwiceAlways(false);
-        desc.setSupportsMultipleClipPARs(false);
-        desc.setRenderThreadSafety(OFX::eRenderFullySafe);
+        const bool rapid = std::strstr(N::file(), "RapidGrade") != nullptr;
+        dfDescribeCommon(desc, N::label(), N::description(), rapid ? "DaviFilm" : "DaviFilm Nodes");
     }
 
     void describeInContext(OFX::ImageEffectDescriptor& desc, OFX::ContextEnum) override {
-        OFX::ClipDescriptor* src = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
-        src->addSupportedComponent(OFX::ePixelComponentRGBA);
-        src->addSupportedComponent(OFX::ePixelComponentRGB);
-        src->setTemporalClipAccess(false);
-        src->setSupportsTiles(false);
-        src->setIsMask(false);
-        OFX::ClipDescriptor* dst = desc.defineClip(kOfxImageEffectOutputClipName);
-        dst->addSupportedComponent(OFX::ePixelComponentRGBA);
-        dst->addSupportedComponent(OFX::ePixelComponentRGB);
-        dst->setSupportsTiles(false);
-
+        dfDefineClips(desc);
         OFX::PageParamDescriptor* page = desc.definePageParam("Controls");
         N::describe(desc, page);
         if (N::hasSeed) {
@@ -281,9 +216,100 @@ public:
 
 }  // namespace
 
+// ---------------------------------------------------------------------------
+//  shared OFX plumbing
+// ---------------------------------------------------------------------------
+void dfDescribeCommon(OFX::ImageEffectDescriptor& desc, const char* label, const char* description, const char* group) {
+    desc.setLabels(label, label, label);
+    desc.setPluginGrouping(group);
+    desc.setPluginDescription(description);
+    desc.addSupportedContext(OFX::eContextFilter);
+    desc.addSupportedContext(OFX::eContextGeneral);
+    desc.addSupportedBitDepth(OFX::eBitDepthFloat);
+    desc.setSingleInstance(false);
+    desc.setHostFrameThreading(false);
+    desc.setSupportsMultiResolution(false);
+    desc.setSupportsTiles(false);
+    desc.setTemporalClipAccess(false);
+    desc.setRenderTwiceAlways(false);
+    desc.setSupportsMultipleClipPARs(false);
+    desc.setRenderThreadSafety(OFX::eRenderFullySafe);
+}
+
+void dfDefineClips(OFX::ImageEffectDescriptor& desc) {
+    OFX::ClipDescriptor* src = desc.defineClip(kOfxImageEffectSimpleSourceClipName);
+    src->addSupportedComponent(OFX::ePixelComponentRGBA);
+    src->addSupportedComponent(OFX::ePixelComponentRGB);
+    src->setTemporalClipAccess(false);
+    src->setSupportsTiles(false);
+    src->setIsMask(false);
+    OFX::ClipDescriptor* dst = desc.defineClip(kOfxImageEffectOutputClipName);
+    dst->addSupportedComponent(OFX::ePixelComponentRGBA);
+    dst->addSupportedComponent(OFX::ePixelComponentRGB);
+    dst->setSupportsTiles(false);
+}
+
+DFEffectBase::DFEffectBase(OfxImageEffectHandle h) : OFX::ImageEffect(h) {
+    dstClip_ = fetchClip(kOfxImageEffectOutputClipName);
+    srcClip_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
+}
+
+void DFEffectBase::getRegionsOfInterest(const OFX::RegionsOfInterestArguments& args, OFX::RegionOfInterestSetter& rois) {
+    // spatial effects need the whole frame
+    rois.setRegionOfInterest(*srcClip_, srcClip_->getRegionOfDefinition(args.time));
+}
+
+bool DFFrameIO::open(OFX::Clip* srcClip, OFX::Clip* dstClip, const OFX::RenderArguments& args) {
+    src.reset(srcClip->fetchImage(args.time));
+    dst.reset(dstClip->fetchImage(args.time));
+    if (!dst || !src) OFX::throwSuiteStatusException(kOfxStatFailed);
+    if (src->getPixelDepth() != OFX::eBitDepthFloat || dst->getPixelDepth() != OFX::eBitDepthFloat)
+        OFX::throwSuiteStatusException(kOfxStatErrImageFormat);
+    sc = src->getPixelComponents() == OFX::ePixelComponentRGBA ? 4 : 3;
+    dc = dst->getPixelComponents() == OFX::ePixelComponentRGBA ? 4 : 3;
+    b = src->getBounds();
+    width = b.x2 - b.x1; height = b.y2 - b.y1;
+    const OfxRectI& rw = args.renderWindow;
+    const OfxRectI db = dst->getBounds();
+    wx1 = std::max(rw.x1, std::max(db.x1, b.x1)); wx2 = std::min(rw.x2, std::min(db.x2, b.x2));
+    wy1 = std::max(rw.y1, std::max(db.y1, b.y1)); wy2 = std::min(rw.y2, std::min(db.y2, b.y2));
+    return width > 0 && height > 0;
+}
+
+void DFFrameIO::readRow(int yTop, float3* row) const {
+    const float* p = (const float*)src->getPixelAddress(b.x1, b.y2 - 1 - yTop);
+    for (int x = 0; x < width; x++) row[x] = make_float3(p[x * sc], p[x * sc + 1], p[x * sc + 2]);
+}
+
+void DFFrameIO::writeRow(int yTop, const float3* row) const {
+    const int y = b.y2 - 1 - yTop;
+    if (y < wy1 || y >= wy2 || wx1 >= wx2) return;
+    float* d = (float*)dst->getPixelAddress(wx1, y);
+    const float* s = (const float*)src->getPixelAddress(wx1, y);
+    const float3* o = row + (wx1 - b.x1);
+    for (int x = 0; x < wx2 - wx1; x++) {
+        d[x * dc] = o[x].x; d[x * dc + 1] = o[x].y; d[x * dc + 2] = o[x].z;
+        if (dc == 4) d[x * dc + 3] = (sc == 4) ? s[x * sc + 3] : 1.0f;
+    }
+}
+
+void DFEffectBase::renderPipe(const OFX::RenderArguments& args, const DFPipe& P) {
+    DFProfile prof;
+    DFFrameIO io;
+    if (!io.open(srcClip_, dstClip_, args)) return;
+    prof.lap("fetch images");
+    dfRender(P, luts_, io.width, io.height,
+             [&io](int y, float3* row) { io.readRow(y, row); },
+             [&io](int y, const float3* row) { io.writeRow(y, row); });
+}
+
+// ---------------------------------------------------------------------------
+//  plug-in list
+// ---------------------------------------------------------------------------
 namespace OFX {
 namespace Plugin {
 void getPluginIDs(OFX::PluginFactoryArray& ids) {
+    dfRegisterAllInOne(ids);
 #define DF_REGISTER(i, CLS) { static DFFactory<CLS> f; ids.push_back(&f); }
     DF_FOR_EACH_NODE(DF_REGISTER)
 #undef DF_REGISTER

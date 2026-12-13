@@ -86,6 +86,12 @@ def gen(dctl_dir):
                 o.append(f"  float {p['name']} = {float(p['default'])}f;")
         has_seed = any(p["name"] == "uiSeed" for p in params)
         o.append(f"  static const bool hasSeed = {'true' if has_seed else 'false'};")
+        # pure colour node: transform() does not depend on the pixel position -> can be baked into a LUT
+        tbody = body[body.find("transform("):]
+        tbody = tbody[tbody.find("{"):]
+        pure = (not textured) and not re.search(r"\bp_(X|Y|Width|Height)\b", tbody)
+        o.append(f"  static const bool pure = {'true' if pure else 'false'};")
+        o.append("  void key(std::vector<double>& k) const { k = { " + ", ".join(f"(double){p['name']}" for p in params) + " }; }")
         o.append("  void addSeed(int k) { " + ("uiSeed = (int)(((unsigned)uiSeed + (unsigned)k) % 1000003u);" if has_seed else "(void)k;") + " }")
         # describe
         o.append("  static void describe(OFX::ImageEffectDescriptor& desc, OFX::PageParamDescriptor* page) {")

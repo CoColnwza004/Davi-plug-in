@@ -29,6 +29,11 @@ jobs:
           OFX_TEST_HOST: ${{ github.workspace }}/build/testhost/ofxtesthost
           OFX_PLUGIN_PATH: ${{ github.workspace }}/build/bundle
         run: python3 tests/run_tests.py
+      - name: Tool tests (every tool, every parameter, speed)
+        env:
+          OFX_TEST_HOST: ${{ github.workspace }}/build/testhost/ofxtesthost
+          OFX_PLUGIN_PATH: ${{ github.workspace }}/build/bundle
+        run: python3 tests/test_tools.py
       - name: Generate LUTs
         run: tools/make_luts.sh
       - uses: actions/upload-artifact@v4
@@ -51,6 +56,14 @@ jobs:
           cmake --build build --config Release
           codesign --force --deep --sign - build/bundle/DaviFilm.ofx.bundle
           lipo -info build/bundle/DaviFilm.ofx.bundle/Contents/MacOS/DaviFilm.ofx
+      - name: Tool tests on Apple Silicon (OFX test host)
+        env:
+          OFX_TEST_HOST: ${{ github.workspace }}/build/testhost/ofxtesthost
+          OFX_PLUGIN_PATH: ${{ github.workspace }}/build/bundle
+        run: |
+          python3 -m pip install --quiet --break-system-packages numpy pillow || python3 -m pip install --quiet numpy pillow
+          CXX=clang++ tests/ofxhost/build_host.sh build/_deps/openfx-src build/testhost
+          python3 tests/test_tools.py
       - name: Build macOS installer (.pkg)
         run: |
           tools/make_luts.sh

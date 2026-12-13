@@ -9,6 +9,20 @@
 | **DCTL** (`dctl/DaviFilm/`) | Resolve **Studio** | ทำงานบน GPU เร็วมาก, แก้โค้ดเองได้ |
 | **LUT .cube** (`luts/`) | ทุกเวอร์ชัน / ทุกโปรแกรม | เบาที่สุด (แต่ LUT ใส่ halation/grain ไม่ได้) |
 
+### ⭐ ใหม่ในเวอร์ชัน 1.1
+* **DaviFilm All-in-One** — ทุกเครื่องมือรวมอยู่ใน **ปลั๊กอินตัวเดียว** (ยกเว้น RapidGrade ที่ยังแยกไว้):
+  Input · White Balance · Contrast · RGB Mixer · Color Separation · Tone · Film Stock · Halation · Bloom · Grain · Output
+  · False color / Greyscale / Zebra / ดูผล Halation-Grain — แต่ละกลุ่มเปิดปิดได้ ([คู่มือ All-in-One](docs/ALL_IN_ONE.md))
+* **เร็วขึ้นมาก** — All-in-One เร็วกว่าการต่อโหนดแยกแบบเดิมประมาณ **7 เท่า** และ RapidGrade เร็วขึ้นประมาณ **4 เท่า**
+  (ตัวเลขทดสอบดูที่ [docs/TESTING.md](docs/TESTING.md))
+* **ทดสอบทุกเครื่องมือ** ด้วย OFX host จริงทั้งบน Linux และ Mac (Apple Silicon): ตรวจว่าแต่ละปุ่มทำงานถูกต้อง
+  ไม่ใช่แค่รันผ่าน ([รายการทดสอบ](docs/TESTING.md))
+* แก้บั๊ก: False Color Stops ในส่วนมืดมากเพี้ยนไปราว 1 stop, Halation Threshold ที่ตั้งสูงกลับให้ halation มากขึ้นเมื่อเจอแสงจ้ามาก
+
+ใน Effects ของ Resolve จะเห็น 2 หมวด
+* **DaviFilm** → `DaviFilm All-in-One` และ `DaviFilm RapidGrade`
+* **DaviFilm Nodes** → โหนดแยก 01–09, Grain, Halation (สำหรับคนที่อยากต่อ PowerGrade ทีละโหนด)
+
 และมี **PowerGrade** (ชุด node สำเร็จ) ที่แปลงภาพ **Log → สีปกติ** พร้อม node แยกหน้าที่:
 
 ![node tree](docs/images/node_tree.png)
@@ -124,6 +138,15 @@ Clean Neutral · DV-250D Daylight · DV-500T Tungsten Cine · DV-400 Portrait ·
 
 ---
 
+## เริ่มใช้งานเร็ว ๆ (All-in-One — แนะนำ)
+1. Project Settings → Color Management → Color science **DaVinci YRGB**, Timeline color space **Rec.709 Gamma 2.4**
+2. หน้า Color → Effects → หมวด **DaviFilm** → ลาก **DaviFilm All-in-One** ลงโหนดเดียว
+3. กลุ่ม **1. Input** เลือก *Camera Log* ให้ตรงกล้อง → ภาพเปลี่ยนจาก Log เป็นสีปกติทันที
+4. ปรับ White Balance / Contrast / Tone → เลือก *Film Stock* → ปรับ Halation / Grain
+5. ใช้ *View* ดู False Color, Halation Only, Grain Only ฯลฯ แล้วเปลี่ยนกลับเป็น *Final* ก่อน render
+
+รายละเอียดทุกปุ่ม: **[docs/ALL_IN_ONE.md](docs/ALL_IN_ONE.md)**
+
 ## เริ่มใช้งานเร็ว ๆ (Rapid Grade)
 1. Project Settings → Color Management → Color science **DaVinci YRGB**, Timeline color space **Rec.709 Gamma 2.4**
 2. ใส่ **DaviFilm Rapid Grade** บน node แรก → เลือก *Camera Log* ให้ตรงกล้อง
@@ -140,7 +163,10 @@ Clean Neutral · DV-250D Daylight · DV-500T Tungsten Cine · DV-400 Portrait ·
 ## ข้อจำกัดที่ควรรู้
 * **DCTL ไม่มีตัวนับเฟรม** → grain ใน DCTL จะนิ่ง ถ้าต้องการ grain เคลื่อนไหวให้ keyframe ค่า *Grain Seed* หรือใช้เวอร์ชัน **OFX** (เคลื่อนไหวเองอัตโนมัติ, ปิดได้ที่ *Animate Grain*)
 * DCTL ใช้การสุ่มตัวอย่างแบบ spiral สำหรับ halation (เร็วบน GPU) ส่วน OFX ใช้ gaussian blur จริง ผลใกล้เคียงกันมาก (ทดสอบแล้วต่างเฉลี่ย < 0.1%)
-* OFX เวอร์ชันนี้ประมวลผลด้วย **CPU** หลายเธรด (ประมาณ 1 วินาที/เฟรม 4K บน 4 คอร์) — ถ้าต้องการเล่น real-time บน Studio ให้ใช้ DCTL
+* OFX ประมวลผลด้วย **CPU** ทุกคอร์ บนเครื่องทดสอบ 4 คอร์ All-in-One ใช้ราว 0.1 วินาที/เฟรม HD และ 0.4–0.5 วินาที/เฟรม 4K
+  (Mac รุ่น M ที่มีหลายคอร์จะเร็วกว่านี้) ถ้าไทม์ไลน์ 4K ยังเล่นไม่ลื่น ให้ใช้ Render Cache หรือ Timeline Proxy ([เคล็ดลับ](docs/ALL_IN_ONE.md#เคล็ดลับให้เล่นลื่น))
+  ส่วนบน Resolve Studio ไฟล์ DCTL ทำงานบน GPU
+* OFX สร้าง grain จาก grain plate ที่เตรียมไว้ล่วงหน้า (เร็ว) ส่วน DCTL สุ่มใหม่ทุกพิกเซล ทั้งสองแบบมีความแรงและขนาดเกรนเท่ากัน แต่ลายสุ่มไม่ซ้ำกัน
 * LUT ใส่ halation / bloom / grain ไม่ได้ (เป็นเอฟเฟกต์เชิงพื้นที่)
 * Inspector (node 09) และ View ต่าง ๆ เป็นเครื่องมือดูภาพ — **ปิดหรือเปลี่ยนเป็น Final ก่อน render**
 * ชื่อ film stock เป็นชื่อของ DaviFilm เอง ไม่ได้อ้างอิงหรือคัดลอกสูตรของผลิตภัณฑ์ใด
@@ -150,9 +176,15 @@ Clean Neutral · DV-250D Daylight · DV-500T Tungsten Cine · DV-400 Portrait ·
 ## English summary
 DaviFilm is an original film-emulation toolkit for DaVinci Resolve, shipped as an **OFX plug-in** (Free + Studio, Win/macOS/Linux),
 **DCTLs** (Studio, GPU) and **.cube LUTs**. All three come from one colour engine (`dctl/DaviFilm/DaviFilm_Core.h`): the OFX is generated
-from the DCTL sources, so the per-pixel nodes are bit-identical. It contains a 9-node PowerGrade (Input → White Balance → Contrast →
+from the DCTL sources. It contains a 9-node PowerGrade (Input → White Balance → Contrast →
 RGB Mixer → Colour Separation → Tone → Film Look → Output → Inspector), a one-node *Rapid Grade*, stand-alone Halation and Grain,
 false colour / greyscale / zebra tools and analysis views that isolate halation and grain.
+
+**v1.1:** *DaviFilm All-in-One* puts every tool (except RapidGrade) in one OFX node. The OFX now runs on a dedicated CPU engine
+(`ofx/src/df_engine.h`): colour stages are baked into 65³ 3D LUTs on parameter change (cells where a LUT would be inaccurate are
+evaluated exactly), halation/bloom are blurred on a reduced grid, grain is read from pre-rendered seamless grain plates, and all
+work runs on one persistent thread pool. About 7x faster than the old node chain. `tests/test_tools.py` checks what every
+tool does (≈150 checks + a min/max sweep of every parameter of every plug-in) through a real OFX host, on Linux and Apple Silicon.
 
 ## Build from source
 ```bash
@@ -167,6 +199,9 @@ tools/make_luts.sh                                     # regenerate luts/*.cube
 ```bash
 python3 tests/run_tests.py                             # lint + DCTL harness + colour checks (+ OFX host test)
 ```
+```bash
+python3 tests/test_tools.py                            # every tool / parameter / view through the OFX test host
+```
 Needs CMake ≥ 3.16, a C++14 compiler and Python 3 (numpy, pillow for the tests). macOS universal: add
 `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`. CI (`.github/workflows/build.yml`) builds all three platforms, runs the tests,
 and packages `DaviFilm.zip`.
@@ -174,10 +209,11 @@ and packages `DaviFilm.zip`.
 ### Repository layout
 ```
 dctl/DaviFilm/       DCTL nodes + DaviFilm_Core.h (the colour engine)
-ofx/                 OFX plug-in (CMake), src/dctl_compat.h makes DCTL code compile as C++
+ofx/                 OFX plug-in (CMake): DaviFilmAllInOne.cpp, df_engine.h (fast CPU engine), df_fast.h (LUT, blur, threads),
+                     src/dctl_compat.h makes DCTL code compile as C++
 tools/               gen_ofx_nodes.py (DCTL -> OFX), make_luts.cpp, draw_node_tree.py
 installers/          double-click installers (Windows .bat, macOS .pkg builder, Linux .sh)
-tests/               DCTL harness, OFX test host, run_tests.py, preview renderer
+tests/               DCTL harness, OFX test host, run_tests.py, test_tools.py, preview renderer
 powergrade/          PowerGrade build guide + node diagram
 docs/                parameter reference, tool guide, preview images
 ```
