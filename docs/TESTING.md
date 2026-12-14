@@ -87,6 +87,29 @@ v1.2.1 (All-in-One ค่าเริ่มต้น: ฟิล์ม + print + 
 LUT รับค่าต่ำกว่าดำได้ถึง DI −0.125 (เดิมพิกเซลพวกนี้ต้องคำนวณสูตรเต็ม), fmin/fmax ไม่เรียก C runtime,
 บัฟเฟอร์ทั้งเฟรมใช้ซ้ำข้ามเฟรม, cache LUT 40 ตัว (เดิม 24) และ grain plate 3 ขนาด (เดิม 2)
 
+v1.4.1 (เครื่องเดิม 4 threads, ดีที่สุดจาก 4 รอบ, รวม copy ภาพของ host):
+
+| | v1.4 | v1.4.1 |
+|---|---|---|
+| All-in-One ค่าเริ่มต้น HD | 79 ms | 55 ms |
+| All-in-One ค่าเริ่มต้น 4K | 330 ms | 260 ms |
+| เลื่อน Print Exposure (สร้าง LUT print ใหม่ทุกเฟรม) | 159 ms | 110 ms |
+| เลื่อน Film Saturation (สร้าง LUT ฟิล์มใหม่ทุกเฟรม) | 121 ms | 73 ms |
+| เปลี่ยนฟิล์มทุกเฟรม | 189 ms | 125 ms |
+| เฟรมแรก (สร้าง LUT ทั้งหมด) | 241 ms | 162 ms |
+| RapidGrade HD | 82 ms | 62 ms |
+| 10 FilmPrint HD / เฟรมแรก | 24 / 196 ms | 20 / 102 ms |
+| Grain HD | 19 ms | 14 ms |
+
+สิ่งที่เปลี่ยน (ภาพเหมือนเดิม — ต่างไม่เกิน 5e-5, เกรนสถิติเท่าเดิม):
+* print แบบ physical: ผลรวม spectral 36 ช่วงคลื่นเขียนเป็น loop ตรง ๆ ที่ compiler ทำ SIMD ได้ + exp2 แบบ polynomial
+  (แม่นระดับ float), เตรียมฟิล์ม (`df_fs_prepare`) ครั้งเดียวต่อเฟรม / cache ต่อ thread ในโหนด 10 — ไม่กระทบ DCTL บน GPU
+* สร้าง LUT: จุดกลาง cell ที่ second difference ของ grid เองพิสูจน์ได้ว่าแม่นพอ ไม่ต้องคำนวณสูตรเต็มซ้ำ (ลดงานราวครึ่ง)
+* View ปกติ render ทีละขั้นต่อแถว (เกรด → halation → ฟิล์ม → เกรน → output): CPU ทำหลายพิกเซลซ้อนกันได้
+  แทนการรอตารางทีละพิกเซล, ฟังก์ชันต่อพิกเซล force-inline
+* tetrahedral interpolation แบบไม่มี branch, ตาราง encode จอ index จาก bit ของ float (ไม่มี sqrt), เกรน 4 ชั้นสีอ่านแถวเดียวกันของ plate
+* gcc/clang: `-fno-trapping-math` ให้ loop ที่มีการเปรียบเทียบเป็น SIMD ได้ (ผลลัพธ์ไม่เปลี่ยน)
+
 `tests/engine_bench.cpp` วัดความเร็ว engine โดยไม่ต้องมี OFX host (CI รันทุก OS รวม Windows/MSVC):
 
 ```
