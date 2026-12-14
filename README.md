@@ -115,7 +115,7 @@ Clean Neutral · DV-250D Daylight · DV-500T Tungsten Cine · DV-400 Portrait ·
 
 ### ดาวน์โหลด
 ไปที่แท็บ **Actions** ของ repo นี้ → เลือก run ล่าสุดของ *Build DaviFilm* → ดาวน์โหลด artifact **DaviFilm-package**
-(หรือหน้า **Releases** ถ้ามีการ tag เวอร์ชัน) ข้างในจะมีตัวติดตั้ง `DaviFilm-Mac-Installer.pkg`, `Install_DaviFilm_Windows.bat`,
+(หรือหน้า **Releases** ถ้ามีการ tag เวอร์ชัน) ข้างในจะมีตัวติดตั้ง `DaviFilm-Mac.dmg`, `Install_DaviFilm_Windows.bat`,
 `install_linux.sh` และโฟลเดอร์ `OFX/`, `DCTL_DaviFilm/`, `LUTs/`, `PowerGrade/`, `docs/`
 
 ### ⭐ แบบง่ายที่สุด — ตัวติดตั้งดับเบิลคลิก (ลง OFX + DCTL + LUT ให้ครบ)
@@ -123,7 +123,7 @@ Clean Neutral · DV-250D Daylight · DV-500T Tungsten Cine · DV-400 Portrait ·
 
 | ระบบ | ทำอะไร |
 |---|---|
-| **macOS** | ดับเบิลคลิก **`DaviFilm-Mac-Installer.pkg`** → Continue → Install (ใส่รหัสผ่านเครื่อง) — ถ้าขึ้นว่า "ไม่ทราบผู้พัฒนา" ไปที่ System Settings → Privacy & Security → **Open Anyway** แล้วเปิดไฟล์อีกครั้ง |
+| **macOS** | เปิด **`DaviFilm-Mac.dmg`** → ดับเบิลคลิก **Install DaviFilm** → ใส่รหัสผ่านเครื่อง → เสร็จ — ถ้าขึ้นว่าเปิดไม่ได้ / "ไม่ทราบผู้พัฒนา" ไปที่ System Settings → Privacy & Security → **Open Anyway** แล้วดับเบิลคลิกอีกครั้ง |
 | **Windows** | แตก zip ก่อน (คลิกขวา → Extract All) → ดับเบิลคลิก **`Install_DaviFilm_Windows.bat`** → กด Yes ตอนถามสิทธิ์ Admin (ถ้าขึ้น "Windows protected your PC" กด More info → Run anyway) |
 | **Linux** | `bash install_linux.sh` |
 
@@ -232,7 +232,7 @@ dctl/DaviFilm/       DCTL nodes + DaviFilm_Core.h (the colour engine)
 ofx/                 OFX plug-in (CMake): DaviFilmAllInOne.cpp, df_engine.h (fast CPU engine), df_fast.h (LUT, blur, threads),
                      src/dctl_compat.h makes DCTL code compile as C++
 tools/               gen_ofx_nodes.py (DCTL -> OFX), make_luts.cpp, draw_node_tree.py
-installers/          double-click installers (Windows .bat, macOS .pkg builder, Linux .sh)
+installers/          double-click installers (Windows .bat, macOS .dmg builder, Linux .sh)
 tests/               DCTL harness, OFX test host, run_tests.py, test_tools.py, preview renderer
 powergrade/          PowerGrade build guide + node diagram
 docs/                parameter reference, tool guide, preview images
