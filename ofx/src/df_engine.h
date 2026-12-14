@@ -113,6 +113,63 @@ private:
 };
 
 // ---------------------------------------------------------------------------
+//  DaVinci Intermediate <-> linear through small tables (no exp2 / log2 calls).
+//  Same curve as df_di_decode / df_di_encode to ~1e-7 relative; used per pixel
+//  where halation / bloom light is added (most of the picture near highlights).
+// ---------------------------------------------------------------------------
+class DFDiCodec {
+public:
+    DFDiCodec() {
+        for (int i = 0; i <= kN; i++) {
+            exp2T_[i] = std::exp2((float)((double)i / kN));
+            log2T_[i] = std::log2((float)(1.0 + (double)i / kN));
+        }
+    }
+    float decode(float t) const {
+        if (t <= 0.02740668f) return t * (1.0f / 10.44426855f);
+        const float y = t * (1.0f / 0.07329248f) - 7.0f;
+        if (!(y < 120.0f)) return df_di_decode(t);
+        int n = (int)y;
+        if ((float)n > y) n--;
+        const float u = (y - (float)n) * (float)kN;
+        const int i = std::min((int)u, kN - 1);
+        const float m = exp2T_[i] + (exp2T_[i + 1] - exp2T_[i]) * (u - (float)i);
+        return m * pow2(n) - 0.0075f;
+    }
+    float encode(float x) const {
+        if (x <= 0.00262409f) return x * 10.44426855f;
+        const float v = x + 0.0075f;
+        if (!(v < 1.0e30f)) return df_di_encode(x);
+        uint32_t b;
+        std::memcpy(&b, &v, 4);
+        const int e = (int)(b >> 23) - 127;
+        const uint32_t mb = b & 0x7fffffu;
+        const int i = (int)(mb >> 13);                           // top 10 mantissa bits
+        const float f = (float)(mb & 0x1fffu) * (1.0f / 8192.0f);
+        const float l = (float)e + log2T_[i] + (log2T_[i + 1] - log2T_[i]) * f;
+        return (l + 7.0f) * 0.07329248f;
+    }
+    float3 decode3(float3 c) const { return make_float3(decode(c.x), decode(c.y), decode(c.z)); }
+    float3 encode3(float3 c) const { return make_float3(encode(c.x), encode(c.y), encode(c.z)); }
+
+private:
+    static float pow2(int n) {                                   // 2^n, n in [-126, 127]
+        n = std::max(-126, std::min(127, n));
+        const uint32_t b = (uint32_t)(n + 127) << 23;
+        float f;
+        std::memcpy(&f, &b, 4);
+        return f;
+    }
+    static const int kN = 1024;
+    float exp2T_[kN + 1], log2T_[kN + 1];
+};
+
+inline const DFDiCodec& dfDiCodec() {
+    static const DFDiCodec c;
+    return c;
+}
+
+// ---------------------------------------------------------------------------
 //  grain plates
 //  The DCTL grain (df_grain) hashes 4 colour layers x 2 octaves x 4 lattice
 //  corners for every pixel - fine on a GPU, slow on a CPU.  Here the two
@@ -133,20 +190,26 @@ public:
     }
 
     // one grain layer (df_grain_field) for row y, layer key = seed and colour layer
-    void fieldRow(float* out, int W, int y, unsigned key) const {
+    struct Layer {
+        const float* ra; const float* rb;
+        int axo, ib;
+        float at(int x) {                         // call with x = 0, 1, 2, ... in order
+            float v = ra[(x + axo) & (NA - 1)] * (0.75f / 0.87f) + rb[ib] * (0.45f / 0.87f);
+            if (++ib == NB) ib = 0;
+            return v;
+        }
+    };
+    Layer layer(int y, unsigned key) const {
         unsigned h1 = df_hash_u(key * 2654435761u + 0x68e31da4u);
         unsigned h2 = df_hash_u(h1 ^ 0xb5297a4du);
         unsigned h3 = df_hash_u(h2 + 0x1b56c4e9u);
         const int axo = (int)(h1 & (NA - 1)), ayo = (int)((h1 >> 16) & (NA - 1));
         const int bxo = (int)(h2 % NB), byo = (int)(h3 % NB);
-        const float* ra = &A_[(size_t)((y + ayo) & (NA - 1)) * NA];
-        const float* rb = &B_[(size_t)((y + byo) % NB) * NB];
-        int ib = bxo;
-        for (int x = 0; x < W; x++) {
-            float av = ra[(x + axo) & (NA - 1)], bv = rb[ib];
-            if (++ib == NB) ib = 0;
-            out[x] = (av * 0.75f + bv * 0.45f) / 0.87f;
-        }
+        return Layer{&A_[(size_t)((y + ayo) & (NA - 1)) * NA], &B_[(size_t)((y + byo) % NB) * NB], axo, bxo};
+    }
+    void fieldRow(float* out, int W, int y, unsigned key) const {
+        Layer L = layer(y, key);
+        for (int x = 0; x < W; x++) out[x] = L.at(x);
     }
 
 private:
@@ -202,21 +265,36 @@ private:
 
 struct DFGrainScratch { std::vector<float> f; std::vector<float3> n; };
 
+// per thread row buffers of the pixel pass
+struct DFRowScratch {
+    DFGrainScratch grain;
+    std::vector<float3> src, dst;
+    std::vector<float> hal, bloom, tmp;
+};
+
 // grain noise n for row y:  grain = n * (amount * 0.030 * response)
+// (mono layer * (1 - chroma) + one layer per channel * chroma, in one sweep)
 inline void dfGrainRow(const DFGrainPlates& pl, DFGrainScratch& s, int W, int y, float chroma, int seed) {
-    s.f.resize(W); s.n.resize(W);
-    float* f = s.f.data();
+    s.n.resize(W);
+    float3* n = s.n.data();
     const unsigned k = (unsigned)seed * 4u;
-    if (chroma < 1.0f) {
-        pl.fieldRow(f, W, y, k);
-        for (int x = 0; x < W; x++) s.n[x] = df_f3(f[x] * (1.0f - chroma));
+    const float cm = 1.0f - chroma;
+    if (chroma <= 0.0f) {
+        DFGrainPlates::Layer m = pl.layer(y, k);
+        for (int x = 0; x < W; x++) n[x] = df_f3(m.at(x) * cm);
+    } else if (chroma >= 1.0f) {
+        DFGrainPlates::Layer r = pl.layer(y, k + 1u), g = pl.layer(y, k + 2u), b = pl.layer(y, k + 3u);
+        for (int x = 0; x < W; x++) {
+            const float vr = r.at(x), vg = g.at(x), vb = b.at(x);
+            n[x] = make_float3(vr * chroma, vg * chroma, vb * chroma);
+        }
     } else {
-        for (int x = 0; x < W; x++) s.n[x] = df_f3(0.0f);
-    }
-    if (chroma > 0.0f) {
-        pl.fieldRow(f, W, y, k + 1u); for (int x = 0; x < W; x++) s.n[x].x += f[x] * chroma;
-        pl.fieldRow(f, W, y, k + 2u); for (int x = 0; x < W; x++) s.n[x].y += f[x] * chroma;
-        pl.fieldRow(f, W, y, k + 3u); for (int x = 0; x < W; x++) s.n[x].z += f[x] * chroma;
+        DFGrainPlates::Layer m = pl.layer(y, k), r = pl.layer(y, k + 1u), g = pl.layer(y, k + 2u), b = pl.layer(y, k + 3u);
+        for (int x = 0; x < W; x++) {
+            const float vm = m.at(x) * cm;
+            const float vr = r.at(x), vg = g.at(x), vb = b.at(x);
+            n[x] = make_float3(vm + vr * chroma, vm + vg * chroma, vm + vb * chroma);
+        }
     }
 }
 
@@ -224,7 +302,8 @@ inline void dfGrainRow(const DFGrainPlates& pl, DFGrainScratch& s, int W, int y,
 //  LUT cache (per effect instance, shared by concurrent renders)
 // ---------------------------------------------------------------------------
 // One cache for the whole plug-in: every clip / node instance shares it, and it
-// holds at most kMax LUTs (~3.5 MB each), least recently used thrown out first.
+// holds at most kMax LUTs (~3.6 MB each), least recently used thrown out first: enough
+// for a timeline of graded clips to play without re-baking LUTs at every cut.
 class DFLutCache {
 public:
     static DFLutCache& global() {
@@ -250,9 +329,9 @@ public:
         const int enc = st.encode;
         const float tol = st.tol;
         const float gam = st.gamut;
-        if (enc >= 0) lut->build(size, -0.0625f, 1.0625f, tol, st.fn,
+        if (enc >= 0) lut->build(size, kLoDisplay, kHi, tol, st.fn,
                                  [enc, gam](float3 c) { return df_output_encode(df_gamut_compress(c, gam), enc); });
-        else lut->build(size, -0.0625f, 1.0625f, tol, st.fn);
+        else lut->build(size, kLo, kHi, tol, st.fn);
         std::lock_guard<std::mutex> lk(m_);
         for (auto& e : entries_)                      // built by another thread meanwhile
             if (e.key == key) { e.age = ++clock_; return e.lut; }
@@ -268,22 +347,72 @@ public:
     // grain plates depend only on the grain size: shared by every instance of every effect
     static std::shared_ptr<const DFGrainPlates> grainPlates(float size) {
         static std::mutex m;
-        static std::shared_ptr<const DFGrainPlates> recent[2];
+        static std::shared_ptr<const DFGrainPlates> recent[3];
         std::lock_guard<std::mutex> lk(m);
         for (auto& p : recent) if (p && p->size == size) return p;
         auto p = std::make_shared<DFGrainPlates>();
         p->build(size);
+        recent[2] = recent[1];
         recent[1] = recent[0];
         recent[0] = p;
         return p;
     }
 
+    // LUT input range (DI code values): from below black - noise and lifted blacks in
+    // log footage often grade to negative values - to well above diffuse white.
+    // The display stage is steep near black: it keeps the finer grid of a smaller range.
+    static constexpr float kLo = -0.125f, kLoDisplay = -0.0625f, kHi = 1.0625f;
+
 private:
-    static const size_t kMax = 24;
+    static const size_t kMax = 40;
     struct Entry { std::vector<double> key; std::shared_ptr<const DFLut3D> lut; unsigned long age; };
     std::mutex m_;
     std::vector<Entry> entries_;
     unsigned long clock_ = 0;
+};
+
+// ---------------------------------------------------------------------------
+//  whole-frame scratch buffer, recycled between frames: a fresh 100 MB block per
+//  UHD frame costs page faults every time.  Two buffers stay around (frames
+//  rendered at the same time); purge() frees them when the plug-in is unloaded.
+// ---------------------------------------------------------------------------
+class DFFrameBuffer {
+public:
+    DFFrameBuffer() = default;
+    DFFrameBuffer(const DFFrameBuffer&) = delete;
+    DFFrameBuffer& operator=(const DFFrameBuffer&) = delete;
+    ~DFFrameBuffer() { release(); }
+
+    void acquire(size_t n) {
+        release();
+        {
+            std::lock_guard<std::mutex> lk(poolMutex());
+            auto& pool = freeList();
+            for (size_t i = 0; i < pool.size(); i++)
+                if (pool[i].n >= n && pool[i].n <= n + n / 4) { buf_ = std::move(pool[i]); pool.erase(pool.begin() + i); break; }
+        }
+        if (!buf_.p) { buf_.p.reset(new float3[n]); buf_.n = n; }
+    }
+    float3* data() const { return buf_.p.get(); }
+    explicit operator bool() const { return (bool)buf_.p; }
+    static void purge() {
+        std::lock_guard<std::mutex> lk(poolMutex());
+        freeList().clear();
+    }
+
+private:
+    struct Block { std::unique_ptr<float3[]> p; size_t n = 0; };
+    void release() {
+        if (!buf_.p) return;
+        std::lock_guard<std::mutex> lk(poolMutex());
+        auto& pool = freeList();
+        pool.push_back(std::move(buf_));
+        buf_ = Block();
+        while (pool.size() > 2) pool.erase(pool.begin());          // oldest first
+    }
+    static std::mutex& poolMutex() { static std::mutex m; return m; }
+    static std::vector<Block>& freeList() { static std::vector<Block> v; return v; }
+    Block buf_;
 };
 
 // ---------------------------------------------------------------------------
@@ -341,7 +470,12 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
 
     // ---- halation / bloom energy on a reduced grid -------------------------
     const float halT = df_halation_threshold(P.halThr), bloomT = df_halation_threshold(P.bloomThr);
+    const DFDiCodec& di = dfDiCodec();
     DFBlurGrid halo, bloom;
+    // the energy pass grades every pixel anyway: keep the result for the pixel pass
+    // (saves a second grade lookup and source read per pixel)
+    DFFrameBuffer graded;
+    if (needFx && !energyL && view != DV_CARD) graded.acquire((size_t)W * H);
     if (needFx) {
         const float sh = P.halRad * 0.01f * (float)W * 0.40825f;     // spiral R -> gaussian sigma
         const float sb = P.bloomRad * 0.01f * (float)W * 0.40825f;
@@ -351,14 +485,28 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
         if (P.halOn) halo.init(W, H, 1, sh, f);
         if (P.bloomOn) bloom.init(W, H, 3, sb, f);
         const int gh = (H + f - 1) / f;
+        // below this DI code value a pixel gives no energy at all (halation starts at
+        // half its threshold - soft knee - on the luma, bloom at its threshold per channel):
+        // dark pixels skip the decode
+        float eLin = 1.0e30f;
+        if (P.halOn) eLin = std::min(eLin, halT * 0.5f);
+        if (P.bloomOn) eLin = std::min(eLin, bloomT);
+        const float eDI = df_di_encode(eLin) - 1.0e-4f;
         dfParallel(gh, [&](int gy) {
             std::vector<float3> src(W);
             std::vector<float> he(P.halOn ? W : 0), be(P.bloomOn ? W * 3 : 0);
             for (int y = gy * f; y < std::min(H, gy * f + f); y++) {
                 readRow(y, src.data());
+                float3* gr = graded ? graded.data() + (size_t)y * W : nullptr;
                 for (int x = 0; x < W; x++) {
                     float3 d = energyL ? dfLutOr(*energyL, src[x], P.energySrc.fn) : grade(src[x]);
-                    float3 lin = df_di_decode3(d);
+                    if (gr) gr[x] = d;
+                    if (!(d.x >= eDI || d.y >= eDI || d.z >= eDI)) {
+                        if (P.halOn) he[x] = 0.0f;
+                        if (P.bloomOn) { be[x * 3] = 0.0f; be[x * 3 + 1] = 0.0f; be[x * 3 + 2] = 0.0f; }
+                        continue;
+                    }
+                    float3 lin = di.decode3(d);
                     if (P.halOn) he[x] = df_halation_energy_t(lin, halT);
                     if (P.bloomOn) { float3 e = df_bloom_energy_t(lin, bloomT); be[x * 3] = e.x; be[x * 3 + 1] = e.y; be[x * 3 + 2] = e.z; }
                 }
@@ -375,22 +523,34 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
     const float3 tint = df_halation_tint(P.halHue, P.halSat);
     const bool needGrain = (P.grainOn || view == DV_CARD) && P.grainAmt > 0.0f;
     std::shared_ptr<const DFGrainPlates> plates;
-    std::unique_ptr<DFGrainResponse> resp;
-    if (needGrain) { plates = cache.grainPlates(P.grainSize); resp.reset(new DFGrainResponse(P.grainShadow)); }
+    const DFGrainResponse resp(needGrain ? P.grainShadow : 0.0f);
+    if (needGrain) plates = cache.grainPlates(P.grainSize);
+    const float grainK = P.grainAmt * 0.030f;
     prof.lap("grain plates");
     const int splitX = (int)(P.split * (float)W);
     const float card = P.grainAmt * P.cardGrainScale;
 
     // ---- per row ----------------------------------------------------------
     dfParallel(H, [&](int y) {
-        thread_local DFGrainScratch gs;
-        thread_local std::vector<float3> src, dst;
-        src.resize(W); dst.resize(W);
-        readRow(y, src.data());
+        thread_local DFRowScratch tls;
+        DFRowScratch& rs = tls;                            // one TLS lookup per row, not per pixel
+        DFGrainScratch& gs = rs.grain;
+        rs.src.resize(W); rs.dst.resize(W);
+        float3* src = rs.src.data();
+        float3* dst = rs.dst.data();
+        const float3* gr = graded ? graded.data() + (size_t)y * W : nullptr;
+        if (!gr || (view == DV_SPLIT && P.splitBeforeIsSource)) readRow(y, src);
         if (needGrain) dfGrainRow(*plates, gs, W, y, P.grainChroma, P.seed);
         const bool grainRow = needGrain;
+        const float3* gn = needGrain ? gs.n.data() : nullptr;
+        // halation / bloom for the whole row (nullptr: nothing reaches this row)
+        const float* hrow = nullptr;
+        const float* brow = nullptr;
+        if (P.halOn) { rs.hal.resize(W); if (halo.sampleRow(y, rs.hal.data(), rs.tmp)) hrow = rs.hal.data(); }
+        if (P.bloomOn) { rs.bloom.resize((size_t)W * 3); if (bloom.sampleRow(y, rs.bloom.data(), rs.tmp)) brow = rs.bloom.data(); }
+        const bool fxRow = hrow || brow;
         for (int x = 0; x < W; x++) {
-            const float3 s = src[x];
+            const float3 s = src[x];                       // (not read when 'graded' holds the row)
             if (view == DV_CARD) {                         // grain test card (ignores the picture)
                 float u = ((float)x + 0.5f) / (float)W;
                 float st;
@@ -399,30 +559,30 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
                 float3 c = df_f3(df_di_from_true_stops(st));
                 float3 g = df_f3(0.0f);
                 if (grainRow) {
-                    float l = (c.x + c.y + c.z) / 3.0f;
-                    g = gs.n[x] * (card * 0.030f * (*resp)(df_stops_from_di(l)));
+                    float l = (c.x + c.y + c.z) * (1.0f / 3.0f);
+                    g = gn[x] * (card * 0.030f * resp((l - DF_DI_MID) * (1.0f / DF_DI_STOP)));
                 }
                 dst[x] = out(c + g);
                 continue;
             }
-            const float3 a = grade(s);
+            const float3 a = gr ? gr[x] : grade(s);
             float3 lin = df_f3(0.0f), haloC = df_f3(0.0f), bloomC = df_f3(0.0f), tdi = a;
             if (view == DV_MASK) lin = df_di_decode3(a);
-            if (needFx) {
-                float hv = P.halOn ? halo.sample(x, y, 0) : 0.0f;
-                float3 bv = P.bloomOn ? make_float3(bloom.sample(x, y, 0), bloom.sample(x, y, 1), bloom.sample(x, y, 2)) : df_f3(0.0f);
+            if (fxRow) {
+                float hv = hrow ? hrow[x] : 0.0f;
+                float3 bv = brow ? make_float3(brow[x * 3], brow[x * 3 + 1], brow[x * 3 + 2]) : df_f3(0.0f);
                 if (hv != 0.0f || bv.x != 0.0f || bv.y != 0.0f || bv.z != 0.0f) {   // far from highlights nothing is added
-                    if (view != DV_MASK) lin = df_di_decode3(a);
+                    if (view != DV_MASK) lin = di.decode3(a);
                     haloC = tint * (hv * P.halAmt);
                     bloomC = bv * P.bloomAmt;
-                    tdi = df_di_encode3(lin + haloC + bloomC);
+                    tdi = di.encode3(lin + haloC + bloomC);
                 }
             }
             const float3 fdi = film(tdi);
             float3 g = df_f3(0.0f);
             if (P.grainOn && grainRow) {
-                float l = (fdi.x + fdi.y + fdi.z) / 3.0f;
-                g = gs.n[x] * (P.grainAmt * 0.030f * (*resp)(df_stops_from_di(l)));
+                float l = (fdi.x + fdi.y + fdi.z) * (1.0f / 3.0f);
+                g = gn[x] * (grainK * resp((l - DF_DI_MID) * (1.0f / DF_DI_STOP)));
             }
             const float3 odi = fdi + g;
             float3 r;
@@ -454,7 +614,7 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
             }
             dst[x] = r;
         }
-        writeRow(y, dst.data());
+        writeRow(y, dst);
     });
     prof.lap("pixels");
     if (prof.on)

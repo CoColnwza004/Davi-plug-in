@@ -22,8 +22,10 @@ jobs:
           python3 -m pip install --quiet numpy pillow
       - name: Build OFX
         run: |
-          cmake -S ofx -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S ofx -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDF_BUILD_BENCH=ON
           cmake --build build
+      - name: Engine speed (ms per frame)
+        run: build/bench/engine_bench 10
       - name: Build OFX test host
         run: tests/ofxhost/build_host.sh build/_deps/openfx-src build/testhost
       - name: Thread pool stress test (many frames rendering at once)
@@ -58,10 +60,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build OFX (arm64 + x86_64)
         run: |
-          cmake -S ofx -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          cmake -S ofx -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DDF_BUILD_BENCH=ON
           cmake --build build --config Release
           codesign --force --deep --sign - build/bundle/DaviFilm.ofx.bundle
           lipo -info build/bundle/DaviFilm.ofx.bundle/Contents/MacOS/DaviFilm.ofx
+      - name: Engine speed (ms per frame)
+        run: build/bench/engine_bench 10
       - name: Tool tests on Apple Silicon (OFX test host)
         env:
           OFX_TEST_HOST: ${{ github.workspace }}/build/testhost/ofxtesthost
@@ -99,9 +103,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build OFX
         run: |
-          cmake -S ofx -B build -G "Visual Studio 17 2022" -A x64
+          cmake -S ofx -B build -G "Visual Studio 17 2022" -A x64 -DDF_BUILD_BENCH=ON
           cmake --build build --config Release
           dir build\bundle\DaviFilm.ofx.bundle\Contents\Win64
+      - name: Engine speed (ms per frame, MSVC build)
+        run: build\bench\engine_bench.exe 10
       - name: Test the Windows installer
         shell: cmd
         run: |

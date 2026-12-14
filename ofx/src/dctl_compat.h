@@ -35,8 +35,10 @@ static inline float _log2f(float a) { return std::log2(a); }
 static inline float _log10f(float a) { return std::log10(a); }
 static inline float _sqrtf(float a) { return std::sqrt(a); }
 static inline float _fabs(float a) { return std::fabs(a); }
-static inline float _fminf(float a, float b) { return std::fmin(a, b); }
-static inline float _fmaxf(float a, float b) { return std::fmax(a, b); }
+// fmin / fmax without a library call (MSVC and gcc call into the C runtime for
+// std::fmin / std::fmax); same NaN rule: a NaN argument gives the other one
+static inline float _fminf(float a, float b) { return (a < b || b != b) ? a : b; }
+static inline float _fmaxf(float a, float b) { return (a > b || b != b) ? a : b; }
 static inline float _floor(float a) { return std::floor(a); }
 static inline float _ceil(float a) { return std::ceil(a); }
 static inline float _sinf(float a) { return std::sin(a); }

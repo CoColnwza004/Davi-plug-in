@@ -28,6 +28,13 @@
 
 #include "dctl_compat.h"
 
+// hot per-pixel helpers must be inlined (MSVC and gcc do not always do it by themselves)
+#if defined(_MSC_VER)
+#define DF_INLINE __forceinline
+#else
+#define DF_INLINE inline __attribute__((always_inline))
+#endif
+
 // ---------------------------------------------------------------------------
 //  thread pool
 // ---------------------------------------------------------------------------
@@ -212,7 +219,7 @@ struct DFLut3D {
     }
 
     // LUT value, or false when c is outside the domain or in a cell that must be exact
-    bool lookup(float3 c, float3& out) const {
+    DF_INLINE bool lookup(float3 c, float3& out) const {
         if (!(c.x >= lo && c.x <= hi && c.y >= lo && c.y <= hi && c.z >= lo && c.z <= hi)) return false;
         const float fx = (c.x - lo) * scale, fy = (c.y - lo) * scale, fz = (c.z - lo) * scale;
         int x = std::min((int)fx, n - 2), y = std::min((int)fy, n - 2), z = std::min((int)fz, n - 2);
@@ -222,14 +229,14 @@ struct DFLut3D {
     }
 
     // plain interpolation (c inside the domain)
-    float3 apply(float3 c) const {
+    DF_INLINE float3 apply(float3 c) const {
         const float fx = (c.x - lo) * scale, fy = (c.y - lo) * scale, fz = (c.z - lo) * scale;
         int x = std::min((int)fx, n - 2), y = std::min((int)fy, n - 2), z = std::min((int)fz, n - 2);
         return interp(x, y, z, fx - x, fy - y, fz - z);
     }
 
 private:
-    float3 interp(int x, int y, int z, float dx, float dy, float dz) const {
+    DF_INLINE float3 interp(int x, int y, int z, float dx, float dy, float dz) const {
         const size_t sx = 3, sy = (size_t)n * 3, sz = (size_t)n * n * 3;
         const float* p = &d[(size_t)z * sz + (size_t)y * sy + (size_t)x * sx];
         // the 6 tetrahedra of the cube: walk from corner 000 to 111
@@ -253,7 +260,7 @@ private:
 
 // colour function evaluated through a LUT where that is accurate, exactly elsewhere
 template <class F>
-inline float3 dfLutOr(const DFLut3D& L, float3 c, F&& f) {
+DF_INLINE float3 dfLutOr(const DFLut3D& L, float3 c, F&& f) {
     float3 o;
     if (L.lookup(c, o)) return o;
     return f(c);
@@ -337,6 +344,13 @@ struct DFBlurGrid {
         w = (W + f - 1) / f; h = (H + f - 1) / f;
         g.assign((size_t)w * h * C, 0.0f);
         sigma_ = sigma;
+        x0_.resize(W); tx_.resize(W);
+        for (int x = 0; x < W; x++) {
+            float gx = ((float)x + 0.5f) / (float)f - 0.5f;
+            gx = std::min(std::max(gx, 0.0f), (float)(w - 1));
+            x0_[x] = std::min((int)gx, w - 2 < 0 ? 0 : w - 2);
+            tx_[x] = gx - x0_[x];
+        }
     }
     // add the values of one full-res row (C floats per pixel) into the grid
     // rows of one grid line must be added by the same thread
@@ -359,6 +373,28 @@ struct DFBlurGrid {
         float s2 = sigma_ * sigma_ - (f > 1 ? (float)(f * f) / 6.0f : 0.0f);
         dfGaussian(g, w, h, C, std::sqrt(std::max(s2, 0.0f)) / (float)f);
     }
+    // bilinear read-back of a whole full resolution row y into out (W * C floats).
+    // false (and out untouched) when the row receives nothing - far from highlights
+    bool sampleRow(int y, float* out, std::vector<float>& tmp) const {
+        float gy = ((float)y + 0.5f) / (float)f - 0.5f;
+        gy = std::min(std::max(gy, 0.0f), (float)(h - 1));
+        int y0 = std::min((int)gy, h - 2 < 0 ? 0 : h - 2), y1 = std::min(y0 + 1, h - 1);
+        const float ty = gy - y0;
+        const size_t n = (size_t)w * C;
+        tmp.resize(n);
+        const float* r0 = &g[(size_t)y0 * n];
+        const float* r1 = &g[(size_t)y1 * n];
+        float any = 0.0f;
+        for (size_t i = 0; i < n; i++) { float v = r0[i] * (1 - ty) + r1[i] * ty; tmp[i] = v; any += std::fabs(v); }
+        if (!(any > 0.0f)) return false;
+        for (int x = 0; x < W; x++) {
+            const int x0 = x0_[x], x1 = std::min(x0 + 1, w - 1);
+            const float tx = tx_[x];
+            for (int c = 0; c < C; c++) out[x * C + c] = tmp[x0 * C + c] * (1 - tx) + tmp[x1 * C + c] * tx;
+        }
+        return true;
+    }
+
     // bilinear read-back at full resolution pixel (x,y), channel c
     float sample(int x, int y, int c) const {
         float gx = ((float)x + 0.5f) / (float)f - 0.5f, gy = ((float)y + 0.5f) / (float)f - 0.5f;
@@ -373,4 +409,6 @@ struct DFBlurGrid {
 
 private:
     float sigma_ = 0.0f;
+    std::vector<int> x0_;      // read-back: left grid column and weight per full resolution x
+    std::vector<float> tx_;
 };

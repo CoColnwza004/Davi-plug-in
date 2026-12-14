@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(DaviFilmOFX VERSION 1.2.0 LANGUAGES CXX)
+project(DaviFilmOFX VERSION 1.2.1 LANGUAGES CXX)
 
 # The OpenFX 1.4 support library uses dynamic exception specifications -> C++14
 set(CMAKE_CXX_STANDARD 14)
@@ -60,15 +60,32 @@ find_package(Threads REQUIRED)
 target_link_libraries(DaviFilm PRIVATE Threads::Threads)
 
 if(MSVC)
-  target_compile_options(DaviFilm PRIVATE /O2 /fp:fast /W3 /wd4996 /wd4290)
+  set(DF_OPT_FLAGS /O2 /fp:fast)
+  target_compile_options(DaviFilm PRIVATE ${DF_OPT_FLAGS} /W3 /wd4996 /wd4290)
   target_compile_definitions(DaviFilm PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
   set(OFX_ARCH Win64)
 elseif(APPLE)
-  target_compile_options(DaviFilm PRIVATE -O3 -Wno-deprecated -Wno-dynamic-exception-spec)
+  set(DF_OPT_FLAGS -O3)
+  target_compile_options(DaviFilm PRIVATE ${DF_OPT_FLAGS} -Wno-deprecated -Wno-dynamic-exception-spec)
   set(OFX_ARCH MacOS)
 else()
-  target_compile_options(DaviFilm PRIVATE -O3 -fvisibility=hidden -Wno-deprecated)
+  set(DF_OPT_FLAGS -O3)
+  target_compile_options(DaviFilm PRIVATE ${DF_OPT_FLAGS} -fvisibility=hidden -Wno-deprecated)
   set(OFX_ARCH Linux-x86-64)
+endif()
+
+# render engine speed benchmark (no OFX host), built with the plug-in's own compiler flags
+option(DF_BUILD_BENCH "Build the engine speed benchmark" OFF)
+if(DF_BUILD_BENCH)
+  add_executable(engine_bench ${CMAKE_CURRENT_SOURCE_DIR}/../tests/engine_bench.cpp)
+  target_include_directories(engine_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${DCTL_DIR})
+  target_compile_options(engine_bench PRIVATE ${DF_OPT_FLAGS})
+  if(MSVC)
+    target_compile_definitions(engine_bench PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+  endif()
+  target_link_libraries(engine_bench PRIVATE Threads::Threads)
+  set_target_properties(engine_bench PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bench
+                                                RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/bench)
 endif()
 
 # ---- OFX bundle layout: DaviFilm.ofx.bundle/Contents/<arch>/DaviFilm.ofx ---------

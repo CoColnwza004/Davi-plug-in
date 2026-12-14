@@ -188,7 +188,7 @@ class DFFactory : public OFX::PluginFactoryHelper<DFFactory<N>> {
 public:
     DFFactory() : OFX::PluginFactoryHelper<DFFactory<N>>(pluginIdFor(N::file()), DF_VERSION_MAJOR, DF_VERSION_MINOR) {}
     void load() override {}
-    void unload() override { DFThreadPool::get().shutdown(); }
+    void unload() override { DFThreadPool::get().shutdown(); DFFrameBuffer::purge(); }
 
     void describe(OFX::ImageEffectDescriptor& desc) override {
         const bool rapid = std::strstr(N::file(), "RapidGrade") != nullptr;

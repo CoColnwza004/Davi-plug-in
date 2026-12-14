@@ -71,6 +71,27 @@ CI (GitHub Actions) รันชุดนี้ทุกครั้งที่
 
 → ทั้ง chain เร็วขึ้นประมาณ **7 เท่า**
 
+v1.2.1 (All-in-One ค่าเริ่มต้น: ฟิล์ม + print + halation + grain, เครื่องเดิม):
+
+| | v1.2 | v1.2.1 |
+|---|---|---|
+| HD (รวม copy ภาพของ host) | ~95 ms | ~75 ms |
+| 4K (รวม copy ภาพของ host) | ~400 ms | ~335 ms |
+| engine อย่างเดียว HD (`engine_bench`, ภาพทดสอบ 4K ย่อ) | ~75 ms | ~62 ms |
+| engine อย่างเดียว 4K | ~310 ms | ~240 ms |
+
+สิ่งที่เปลี่ยน: เกรดแต่ละพิกเซลครั้งเดียว (pass halation เก็บผลไว้ใช้ต่อ), แปลง DI ↔ linear ด้วยตาราง (ไม่เรียก exp2/log2)
+ในส่วนที่ halation ไปถึง, ข้ามพิกเซลมืดตอนคำนวณพลังงาน halation, อ่าน halation ทีละแถว, grain 4 ชั้นในรอบเดียว,
+LUT รับค่าต่ำกว่าดำได้ถึง DI −0.125 (เดิมพิกเซลพวกนี้ต้องคำนวณสูตรเต็ม), fmin/fmax ไม่เรียก C runtime,
+บัฟเฟอร์ทั้งเฟรมใช้ซ้ำข้ามเฟรม, cache LUT 40 ตัว (เดิม 24) และ grain plate 3 ขนาด (เดิม 2)
+
+`tests/engine_bench.cpp` วัดความเร็ว engine โดยไม่ต้องมี OFX host (CI รันทุก OS รวม Windows/MSVC):
+
+```
+cmake -S ofx -B build -DDF_BUILD_BENCH=ON && cmake --build build --config Release
+build/bench/engine_bench 10 [ภาพ.pfm]
+```
+
 ระหว่างลาก slider (HD, All-in-One):
 
 | สถานการณ์ | ms/เฟรม |
@@ -91,7 +112,7 @@ CI (GitHub Actions) รันชุดนี้ทุกครั้งที่
 
 ### ถ้ายังกระตุก
 
-- Playback → Render Cache → **Smart** หรือคลิกขวา node → **Render Cache Color Output**
+- Playback → Render Cache → **Smart** แล้วคลิกขวา node → **Node Cache → On** (แถบแดงเหนือคลิปกลายเป็นน้ำเงินเมื่อ cache เสร็จ)
 - ใช้ **Proxy / Optimized Media** หรือลด Timeline Proxy Resolution เป็น Half/Quarter
 - ปิด Grain / Halation ระหว่างเกรด แล้วเปิดตอน render
 - DaVinci Resolve **Studio**: ใช้ DCTL (รันบน GPU) แทน OFX จะลื่นที่สุด

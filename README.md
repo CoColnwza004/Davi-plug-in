@@ -9,6 +9,13 @@
 | **DCTL** (`dctl/DaviFilm/`) | Resolve **Studio** | ทำงานบน GPU เร็วมาก, แก้โค้ดเองได้ |
 | **LUT .cube** (`luts/`) | ทุกเวอร์ชัน / ทุกโปรแกรม | เบาที่สุด (แต่ LUT ใส่ halation/grain ไม่ได้) |
 
+### ⭐ เวอร์ชัน 1.2.1 — เล่นลื่นขึ้น
+* engine เร็วขึ้น: All-in-One ค่าเริ่มต้นที่ HD จาก ~95 → ~75 ms/เฟรม, 4K จาก ~400 → ~335 ms/เฟรม (เครื่องทดสอบ 4 threads รวมเวลา copy ภาพ)
+  — halation, grain และพิกเซลที่ดำกว่าดำ (ค่าติดลบในฟุตเทจ log) ไม่ต้องคำนวณแบบเต็มอีกต่อไป, cache LUT ใหญ่ขึ้นสำหรับไทม์ไลน์หลายคลิป
+* ภาพที่ได้เหมือนเดิม (ผ่านเทสต์ทั้ง 214 ข้อ + เทียบกับ DCTL)
+* CI วัดความเร็ว engine บน Windows (MSVC) / macOS / Linux ทุกครั้งที่ build
+* ถ้ายังกระตุก ดู [เคล็ดลับให้เล่นลื่น](docs/ALL_IN_ONE.md#เคล็ดลับให้เล่นลื่น) (Render Cache / Proxy)
+
 ### ⭐ ใหม่ในเวอร์ชัน 1.2 (สำหรับ macOS)
 * **คลังฟิล์มแยกตามยี่ห้อ** ใน All-in-One: ฟิล์มกล้อง 42 ตัว (Kodak Vision3 / Portra / Ektar / Gold / Tri-X, Fujifilm Eterna / Pro 400H /
   Velvia, CineStill, Lomography + LomoChrome, Ilford, Harman Phoenix) + 10 ตัวเดิม — [รายชื่อทั้งหมด](docs/FILM_STOCKS.md)

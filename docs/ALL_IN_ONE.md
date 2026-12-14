@@ -88,8 +88,14 @@ Input (กล้อง Log) → White Balance → Contrast → RGB Mixer → Col
 * ใช้ทุกคอร์ของ CPU ผ่าน thread pool ตัวเดียว
 
 ## เคล็ดลับให้เล่นลื่น
+ปลั๊กอิน OFX ตัวนี้คำนวณบน **CPU** (Resolve ต้องส่งภาพจาก GPU มา CPU แล้วส่งกลับทุกเฟรม) ความลื่นจึงขึ้นกับจำนวนคอร์ของ CPU
+และความละเอียดของไทม์ไลน์ ไทม์ไลน์ HD บน CPU 8 คอร์ขึ้นไปมักเล่นได้ใกล้ real-time ส่วน 4K จะช้ากว่า 4 เท่า
+บน Windows ที่ใช้การ์ดจอแยก การส่งภาพไปกลับระหว่าง GPU/CPU ก็ใช้เวลามากกว่าบน Mac (Apple Silicon ใช้หน่วยความจำร่วมกัน)
+
 * ใช้ **All-in-One โหนดเดียว** แทนการต่อหลายโหนด DaviFilm
-* ถ้าไทม์ไลน์เป็น 4K ให้เปิด **Playback → Timeline Proxy Resolution → Half** หรือใช้ Proxy / Optimized Media ตอนเกรด
-* เปิด **Playback → Render Cache → Smart** แล้วคลิกขวาที่โหนด → **Node Cache → On** พอ Resolve cache เสร็จก็จะเล่น real-time
+* ถ้าไทม์ไลน์เป็น 4K ให้เปิด **Playback → Timeline Proxy Resolution → Half** (หรือ Quarter) ระหว่างเกรด ปลั๊กอินจะคำนวณแค่ 1/4 (หรือ 1/16) ของพิกเซล
+  ตอน Deliver จะ render เต็มความละเอียดเองอัตโนมัติ
+* เปิด **Playback → Render Cache → Smart** (หรือ User) แล้วคลิกขวาที่โหนดที่ใส่ปลั๊กอิน → **Node Cache → On**
+  แถบสีแดงเหนือคลิปจะกลายเป็นสีน้ำเงินเมื่อ cache เสร็จ ตอนนั้นจะเล่นได้ real-time (ปรับค่าเมื่อไหร่ Resolve จะ cache ใหม่ให้เอง)
 * ระหว่างปรับสี ถ้ายังไม่ต้องดู halation / grain ให้ปิด *Enable Halation* / *Enable Grain* ไว้ก่อน แล้วค่อยเปิดตอนท้าย
 * ถ้าใช้ **Resolve Studio** ไฟล์ DCTL ทำงานบน GPU จึงเหมาะกับไทม์ไลน์ 4K ที่ต้องการ real-time

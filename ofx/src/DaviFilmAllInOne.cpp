@@ -539,7 +539,7 @@ class AllInOneFactory : public OFX::PluginFactoryHelper<AllInOneFactory> {
 public:
     AllInOneFactory() : OFX::PluginFactoryHelper<AllInOneFactory>("com.davifilm.AllInOne", DF_VERSION_MAJOR, DF_VERSION_MINOR) {}
     void load() override {}
-    void unload() override { DFThreadPool::get().shutdown(); }
+    void unload() override { DFThreadPool::get().shutdown(); DFFrameBuffer::purge(); }
 
     void describe(OFX::ImageEffectDescriptor& desc) override {
         dfDescribeCommon(desc, "DaviFilm All-in-One",
