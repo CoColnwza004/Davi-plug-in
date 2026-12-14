@@ -173,6 +173,7 @@ struct DFLut3D {
     std::vector<float> d;      // rgb, r fastest
     std::vector<uint8_t> bad;  // per cell: 1 = LUT not accurate here -> compute exactly
     float flagged = 0.0f;      // fraction of cells computed exactly
+    float exact = 0.0f;        // fraction of cells whose accuracy had to be tested with the exact function
 
     // f: the exact colour function.  tol: largest interpolation error accepted
     // (checked at 3 points inside every cell); worse cells use f directly.
@@ -198,14 +199,42 @@ struct DFLut3D {
         }, 4);
         const int m = n - 1;
         bad.assign((size_t)m * m * m, 0);
-        std::atomic<int> nbad(0);
+        // the grid in the units the error is judged in (post), for the error estimate below
+        std::vector<float> pv(d.size());
+        dfParallel(n * n, [&](int bg) {
+            const size_t i0 = (size_t)bg * n * 3;
+            for (int r = 0; r < n; r++) {
+                const size_t i = i0 + (size_t)r * 3;
+                float3 p = post(make_float3(d[i], d[i + 1], d[i + 2]));
+                pv[i] = p.x; pv[i + 1] = p.y; pv[i + 2] = p.z;
+            }
+        }, 4);
+        const size_t dd = 3 + (size_t)n * 3 + (size_t)n * n * 3;   // one step along r / along the cube diagonal
+        std::atomic<int> nbad(0), nexact(0);
         dfParallel(m * m, [&](int bg) {
-            int g = bg % m, b = bg / m, cnt = 0;
+            int g = bg % m, b = bg / m, cnt = 0, ex = 0;
             for (int r = 0; r < m; r++) {
                 // test points: the cell centre (largest interpolation error of a smooth function);
                 // cells on / next to the grey axis also test 2 points along the diagonal
                 static const float pts[3][3] = {{0.5f, 0.5f, 0.5f}, {0.25f, 0.3f, 0.2f}, {0.75f, 0.7f, 0.8f}};
                 const int np = (std::abs(r - g) <= 2 && std::abs(g - b) <= 2) ? 3 : 1;
+                // Shortcut: the centre lies on the cell diagonal, where the tetrahedral LUT is the straight
+                // line between corners 000 and 111.  Its error there is 1/8 of the grid's second difference
+                // e along that diagonal for a smooth function, and at most e / 2 for a kink or a step
+                // inside the cell.  So where e <= tol the centre is within tol / 2 (smooth: tol / 8) and
+                // need not be computed.  Elsewhere - and on the grey axis, at the cube border - it is.
+                if (np == 1 && r >= 1 && g >= 1 && b >= 1 && r <= m - 2 && g <= m - 2 && b <= m - 2) {
+                    const size_t i = (((size_t)b * n + g) * n + r) * 3;
+                    float e = 0.0f;
+                    for (int c = 0; c < 3; c++) {
+                        const float p0 = pv[i - dd + c], p1 = pv[i + c], p2 = pv[i + dd + c], p3 = pv[i + 2 * dd + c];
+                        const float e0 = std::fabs(p0 - 2.0f * p1 + p2), e1 = std::fabs(p1 - 2.0f * p2 + p3);
+                        if (!(e0 <= e)) e = e0;                   // (keeps a NaN)
+                        if (!(e1 <= e)) e = e1;
+                    }
+                    if (e <= tol) continue;                       // (NaN: falls through to the exact test)
+                }
+                ex++;
                 bool isBad = false;
                 for (int k = 0; k < np && !isBad; k++) {
                     float3 c = make_float3(lo + (r + pts[k][0]) * step, lo + (g + pts[k][1]) * step, lo + (b + pts[k][2]) * step);
@@ -216,7 +245,9 @@ struct DFLut3D {
                 if (isBad) { bad[((size_t)b * m + g) * m + r] = 1; cnt++; }
             }
             nbad += cnt;
+            nexact += ex;
         }, 2);
+        exact = (float)nexact.load() / (float)bad.size();
         flagged = (float)nbad.load() / (float)bad.size();
     }
 
@@ -241,18 +272,16 @@ private:
     DF_INLINE float3 interp(int x, int y, int z, float dx, float dy, float dz) const {
         const size_t sx = 3, sy = (size_t)n * 3, sz = (size_t)n * n * 3;
         const float* p = &d[(size_t)z * sz + (size_t)y * sy + (size_t)x * sx];
-        // the 6 tetrahedra of the cube: walk from corner 000 to 111
-        size_t a, b;
-        float w0, w1, w2, w3;
-        if (dx >= dy) {
-            if (dy >= dz)      { a = sx; b = sx + sy; w0 = 1 - dx; w1 = dx - dy; w2 = dy - dz; w3 = dz; }
-            else if (dx >= dz) { a = sx; b = sx + sz; w0 = 1 - dx; w1 = dx - dz; w2 = dz - dy; w3 = dy; }
-            else               { a = sz; b = sx + sz; w0 = 1 - dz; w1 = dz - dx; w2 = dx - dy; w3 = dy; }
-        } else {
-            if (dz >= dy)      { a = sz; b = sy + sz; w0 = 1 - dz; w1 = dz - dy; w2 = dy - dx; w3 = dx; }
-            else if (dz >= dx) { a = sy; b = sy + sz; w0 = 1 - dy; w1 = dy - dz; w2 = dz - dx; w3 = dx; }
-            else               { a = sy; b = sx + sy; w0 = 1 - dy; w1 = dy - dx; w2 = dx - dz; w3 = dz; }
-        }
+        // the 6 tetrahedra of the cube: walk from corner 000 along the axis of the largest
+        // fraction (a), then the middle one (b), to 111.  Weights from the sorted fractions; no
+        // branches (with grain in the picture the tetrahedron changes randomly pixel to pixel).
+        // Ties pick any of the tied axes: their weight is 0.
+        const float hi = std::max(dx, std::max(dy, dz)), lo = std::min(dx, std::min(dy, dz));
+        const float mid = std::max(std::min(dx, dy), std::min(std::max(dx, dy), dz));
+        const size_t a = (dx >= dy && dx >= dz) ? sx : (dy >= dz ? sy : sz);
+        const size_t l = (dx <= dy && dx <= dz && a != sx) ? sx : ((dy <= dz && a != sy) ? sy : (a != sz ? sz : sy));
+        const size_t b = sx + sy + sz - l;
+        const float w0 = 1 - hi, w1 = hi - mid, w2 = mid - lo, w3 = lo;
         const float* q = p + sx + sy + sz;
         return make_float3(w0 * p[0] + w1 * p[a] + w2 * p[b] + w3 * q[0],
                            w0 * p[1] + w1 * p[a + 1] + w2 * p[b + 1] + w3 * q[1],
@@ -358,8 +387,14 @@ struct DFBlurGrid {
     // rows of one grid line must be added by the same thread
     void accumulateRow(int y, const float* vals) {
         float* d = &g[(size_t)(y / f) * w * C];
-        for (int x = 0; x < W; x++)
-            for (int c = 0; c < C; c++) d[(x / f) * C + c] += vals[x * C + c];
+        for (int gx = 0; gx < w; gx++) {                 // grid cell by grid cell (no division per pixel)
+            const int x0 = gx * f, x1 = std::min(W, x0 + f);
+            for (int c = 0; c < C; c++) {
+                float a = 0.0f;
+                for (int x = x0; x < x1; x++) a += vals[x * C + c];
+                d[gx * C + c] += a;
+            }
+        }
     }
     void blur() {
         // normalise the box sums (edge cells hold fewer pixels)
@@ -389,6 +424,17 @@ struct DFBlurGrid {
         float any = 0.0f;
         for (size_t i = 0; i < n; i++) { float v = r0[i] * (1 - ty) + r1[i] * ty; tmp[i] = v; any += std::fabs(v); }
         if (!(any > 0.0f)) return false;
+        if (C == 1) {                                     // (halation: one channel, the common case)
+            const float* t = tmp.data();
+            const int* x0 = x0_.data();
+            const float* tx = tx_.data();
+            const int last = w - 1;
+            for (int x = 0; x < W; x++) {
+                const int a = x0[x], b = a < last ? a + 1 : last;
+                out[x] = t[a] + (t[b] - t[a]) * tx[x];
+            }
+            return true;
+        }
         for (int x = 0; x < W; x++) {
             const int x0 = x0_[x], x1 = std::min(x0 + 1, w - 1);
             const float tx = tx_[x];

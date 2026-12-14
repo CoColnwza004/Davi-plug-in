@@ -31,6 +31,10 @@
 
 __DEVICE__ float df_fs_exp10(float x) { return _exp2f(x * DF_FS_LOG2_10); }
 __DEVICE__ float df_fs_log10(float x) { return _log2f(x) * 0.30103f; }
+// 10^x of the spectral sums (the OFX plug-in swaps in a faster, equally precise exp2)
+#ifndef DF_FS_SPECTRAL_EXP10
+#define DF_FS_SPECTRAL_EXP10(x) df_fs_exp10(x)
+#endif
 __DEVICE__ float df_fs_softplus(float x) { return x > 20.0f ? x : _logf(1.0f + _expf(x)); }
 // max(x, 0) with the corner rounded over |x| < 0.15 (smooth, so LUTs interpolate it well)
 __DEVICE__ float df_fs_ramp(float x) {
@@ -132,6 +136,23 @@ __DEVICE__ DFFilm df_fs_prepare(int id, int proc, float amt, float contrast) {
     return f;
 }
 
+// the prepared film of the last call, per thread (CPU builds: the Film Print node computes every
+// colour of its LUT with the same film; the DCTL on the GPU just prepares it per pixel)
+__DEVICE__ DFFilm df_fs_prepare_cached(int id, int proc, float amt, float contrast) {
+#ifdef DF_FS_CPU_SPECTRAL
+    thread_local int kId = -1, kProc = 0;
+    thread_local float kAmt = 0.0f, kCon = 0.0f;
+    thread_local DFFilm kF;
+    if (id != kId || proc != kProc || amt != kAmt || contrast != kCon) {
+        kF = df_fs_prepare(id, proc, amt, contrast);
+        kId = id; kProc = proc; kAmt = amt; kCon = contrast;
+    }
+    return kF;
+#else
+    return df_fs_prepare(id, proc, amt, contrast);
+#endif
+}
+
 // scene linear DWG -> channel densities of the developed film
 __DEVICE__ float3 df_fs_develop(DFFilm f, float3 lin, float sat, float warmth, int mono) {
     float3 E = df_mul(f.M, lin) + df_f3(f.flash * 0.18f * 0.04419417f);
@@ -164,11 +185,14 @@ __DEVICE__ float3 df_fs_decode(DFFilm f, float3 v) {
 }
 
 // the film stage: scene linear DWG -> encoded densities (see top)
-__DEVICE__ float3 df_fs_negative(float3 lin, int id, int proc, float amt, float contrast, float sat, float warmth, int mono) {
-    DFFilm f = df_fs_prepare(id, proc, amt, contrast);
+// (f = df_fs_prepare(...): the OFX plug-in prepares the film once per frame, not per colour)
+__DEVICE__ float3 df_fs_negative_with(DFFilm f, float3 lin, float sat, float warmth, int mono) {
     float3 v = df_fs_encode(f, df_fs_develop(f, lin, sat, warmth, mono));
     if (mono != 0 || f.stockKind == DF_FS_BW) v = df_f3((v.x + v.y + v.z) / 3.0f);
     return v;
+}
+__DEVICE__ float3 df_fs_negative(float3 lin, int id, int proc, float amt, float contrast, float sat, float warmth, int mono) {
+    return df_fs_negative_with(df_fs_prepare_cached(id, proc, amt, contrast), lin, sat, warmth, mono);
 }
 
 // neutral table lookup (dye amount of layer c for a visual density)
@@ -206,11 +230,50 @@ __DEVICE__ float df_fs_spec(DFFilm f, float3 D, float3 dye, int k) {
 }
 
 // the film seen through three spectral weightings w (3 x NWL table at 'base'): sum_k w_c(k) 10^-D(k)
+#ifdef DF_FS_CPU_SPECTRAL
+// CPU build (OFX plug-in, tools): the sums are written as straight loops over the wavelengths
+// (no per-sample branches, 4 partial sums), which the compiler turns into SIMD code
+__DEVICE__ float3 df_fs_wsum(const float* w0, const float* T) {
+    const float* w1 = w0 + DF_FS_NWL;
+    const float* w2 = w0 + 2 * DF_FS_NWL;
+    float a0[4] = {0.0f, 0.0f, 0.0f, 0.0f}, a1[4] = {0.0f, 0.0f, 0.0f, 0.0f}, a2[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (int k = 0; k + 4 <= DF_FS_NWL; k += 4)
+        for (int j = 0; j < 4; j++) {
+            a0[j] += w0[k + j] * T[k + j];
+            a1[j] += w1[k + j] * T[k + j];
+            a2[j] += w2[k + j] * T[k + j];
+        }
+    for (int k = DF_FS_NWL - DF_FS_NWL % 4; k < DF_FS_NWL; k++) {
+        a0[0] += w0[k] * T[k]; a1[0] += w1[k] * T[k]; a2[0] += w2[k] * T[k];
+    }
+    return make_float3((a0[0] + a0[1]) + (a0[2] + a0[3]), (a1[0] + a1[1]) + (a1[2] + a1[3]), (a2[0] + a2[1]) + (a2[2] + a2[3]));
+}
+#endif
 __DEVICE__ float3 df_fs_weigh(DFFilm f, float3 D, int table, int base) {
+#ifdef DF_FS_CPU_SPECTRAL
+    float T[DF_FS_NWL];
+    if (f.stockKind == DF_FS_BW) {
+        const float m = (D.x + D.y + D.z) / 3.0f;
+        for (int k = 0; k < DF_FS_NWL; k++) T[k] = DF_FS_SPECTRAL_EXP10(-(m * (1.0f + 0.0006f * (180.0f - 10.0f * (float)k))));
+    } else {
+        const float3 dye = df_fs_dyes(f, D);
+        const float um = (f.kind == DF_FS_REV || f.crossed != 0) ? 0.0f : f.mask;
+        const float* M = &DF_FS_DYE_MAIN[f.dyes * 3 * DF_FS_NWL];
+        const float* S = &DF_FS_DYE_SIDE[f.dyes * 3 * DF_FS_NWL];
+        for (int k = 0; k < DF_FS_NWL; k++) {
+            const float s0 = S[k], s1 = S[k + DF_FS_NWL], s2 = S[k + 2 * DF_FS_NWL];
+            const float d = dye.x * (M[k] + (1.0f - um) * s0) + dye.y * (M[k + DF_FS_NWL] + (1.0f - um) * s1)
+                          + dye.z * (M[k + 2 * DF_FS_NWL] + (1.0f - um) * s2) + 0.04f + um * 1.1f * (s0 + s1 + s2);
+            T[k] = DF_FS_SPECTRAL_EXP10(-d);
+        }
+    }
+    const float* w = table == 0 ? &DF_FS_PRINT_W[base] : (table == 1 ? DF_FS_SCAN_W : &DF_FS_REV_K[base]);
+    return df_fs_wsum(w, T);
+#else
     float3 dye = df_fs_dyes(f, D);
     float3 acc = df_f3(0.0f);
     for (int k = 0; k < DF_FS_NWL; k++) {
-        float T = df_fs_exp10(-df_fs_spec(f, D, dye, k));
+        float T = DF_FS_SPECTRAL_EXP10(-df_fs_spec(f, D, dye, k));
         float w0, w1, w2;
         if (table == 0) { w0 = DF_FS_PRINT_W[base + k]; w1 = DF_FS_PRINT_W[base + DF_FS_NWL + k]; w2 = DF_FS_PRINT_W[base + 2 * DF_FS_NWL + k]; }
         else if (table == 1) { w0 = DF_FS_SCAN_W[k]; w1 = DF_FS_SCAN_W[DF_FS_NWL + k]; w2 = DF_FS_SCAN_W[2 * DF_FS_NWL + k]; }
@@ -218,6 +281,27 @@ __DEVICE__ float3 df_fs_weigh(DFFilm f, float3 D, int table, int base) {
         acc = acc + make_float3(w0, w1, w2) * T;
     }
     return acc;
+#endif
+}
+
+// light through the developed print (print dyes 'dye', + base density) at print id wb = pid * 3 * NWL
+__DEVICE__ float3 df_fs_print_light(int wb, float3 dye, float base) {
+#ifdef DF_FS_CPU_SPECTRAL
+    float T[DF_FS_NWL];
+    const float* P = &DF_FS_PRINT_DYE[wb];
+    for (int k = 0; k < DF_FS_NWL; k++)
+        T[k] = DF_FS_SPECTRAL_EXP10(-(dye.x * P[k] + dye.y * P[k + DF_FS_NWL] + dye.z * P[k + 2 * DF_FS_NWL] + base));
+    return df_fs_wsum(&DF_FS_PRINT_K[wb], T);
+#else
+    float3 o = df_f3(0.0f);
+    for (int k = 0; k < DF_FS_NWL; k++) {
+        float d = dye.x * DF_FS_PRINT_DYE[wb + k] + dye.y * DF_FS_PRINT_DYE[wb + DF_FS_NWL + k]
+                + dye.z * DF_FS_PRINT_DYE[wb + 2 * DF_FS_NWL + k] + base;
+        float T = DF_FS_SPECTRAL_EXP10(-d);
+        o = o + make_float3(DF_FS_PRINT_K[wb + k], DF_FS_PRINT_K[wb + DF_FS_NWL + k], DF_FS_PRINT_K[wb + 2 * DF_FS_NWL + k]) * T;
+    }
+    return o;
+#endif
 }
 
 __DEVICE__ float3 df_fs_log3(float3 c) {
@@ -294,20 +378,30 @@ __DEVICE__ float3 df_fs_print_with(DFFilm f, DFPrintRef ref, float3 v, int pid, 
     float sil = psilver * 0.6f * df_fs_ramp((Dv.x + Dv.y + Dv.z) / 3.0f - aim);   // silver kept where the print is dense
     if (pk == DF_FS_PK_BW) return df_f3(df_fs_exp10(-(Dv.x + sil)) + flare);
     float3 dye = make_float3(df_fs_tab(1, pid, 0, Dv.x), df_fs_tab(1, pid, 1, Dv.y), df_fs_tab(1, pid, 2, Dv.z));
-    float3 o = df_f3(flare);
-    for (int k = 0; k < DF_FS_NWL; k++) {
-        float d = dye.x * DF_FS_PRINT_DYE[wb + k] + dye.y * DF_FS_PRINT_DYE[wb + DF_FS_NWL + k]
-                + dye.z * DF_FS_PRINT_DYE[wb + 2 * DF_FS_NWL + k] + pdmin + sil;
-        float T = df_fs_exp10(-d);
-        o = o + make_float3(DF_FS_PRINT_K[wb + k], DF_FS_PRINT_K[wb + DF_FS_NWL + k], DF_FS_PRINT_K[wb + 2 * DF_FS_NWL + k]) * T;
+    return df_fs_print_light(wb, dye, pdmin + sil) + df_f3(flare);
+}
+
+// the print reference of the last call, per thread (CPU builds; f = df_fs_prepare(id, proc, amt, contrast))
+__DEVICE__ DFPrintRef df_fs_print_ref_cached(DFFilm f, int id, int proc, float amt, float contrast, int pid) {
+#ifdef DF_FS_CPU_SPECTRAL
+    thread_local int kId = -1, kProc = 0, kPid = -1;
+    thread_local float kAmt = 0.0f, kCon = 0.0f;
+    thread_local DFPrintRef kRef;
+    if (id != kId || proc != kProc || amt != kAmt || contrast != kCon || pid != kPid) {
+        kRef = df_fs_print_ref(f, pid);
+        kId = id; kProc = proc; kAmt = amt; kCon = contrast; kPid = pid;
     }
-    return o;
+    return kRef;
+#else
+    return df_fs_print_ref(f, pid);
+#endif
 }
 
 __DEVICE__ float3 df_fs_print(float3 v, int id, int proc, float amt, float contrast, int pid, float3 lights, float pexpo,
                               float pcon, float black, float roll, float flash, float psilver, int mono) {
-    DFFilm f = df_fs_prepare(id, proc, amt, contrast);
-    return df_fs_print_with(f, df_fs_print_ref(f, pid), v, pid, lights, pexpo, pcon, black, roll, flash, psilver, mono);
+    DFFilm f = df_fs_prepare_cached(id, proc, amt, contrast);
+    const DFPrintRef ref = df_fs_print_ref_cached(f, id, proc, amt, contrast, pid);
+    return df_fs_print_with(f, ref, v, pid, lights, pexpo, pcon, black, roll, flash, psilver, mono);
 }
 
 // stock / print properties for the host

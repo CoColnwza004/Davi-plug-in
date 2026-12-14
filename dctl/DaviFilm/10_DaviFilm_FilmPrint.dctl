@@ -54,8 +54,8 @@ __DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p
     if (uiPrint == 0) return df_di_encode3(neg);           // negative only: follow with 08 Output
     int pmono = (mono != 0 || df_fs_stock_kind(uiStock) == DF_FS_BW || df_fs_print_kind(uiPrint) == DF_FS_PK_BW) ? 1 : 0;
     float psil = uiPrintProc == 1 ? uiPrintSilver : (uiPrintProc == 2 ? 0.45f * uiPrintSilver : 0.0f);
-    DFFilm f = df_fs_prepare(uiStock, uiProcess, uiProcAmt, uiFilmCon);
-    DFPrintRef ref = df_fs_print_ref(f, uiPrint);
+    DFFilm f = df_fs_prepare_cached(uiStock, uiProcess, uiProcAmt, uiFilmCon);
+    DFPrintRef ref = df_fs_print_ref_cached(f, uiStock, uiProcess, uiProcAmt, uiFilmCon, uiPrint);
     float3 w = df_fs_print_with(f, ref, neg, uiPrint, make_float3(uiLightR, uiLightG, uiLightB), uiPrintExpo, uiPrintCon,
                                 uiPrintBlack, uiPrintRoll, uiPrintFlash, psil, pmono);
     if (uiPrintSat != 1.0f) w = df_saturation(w, uiPrintSat);

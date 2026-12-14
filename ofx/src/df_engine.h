@@ -88,35 +88,53 @@ struct DFPipe {
 };
 
 // ---------------------------------------------------------------------------
-//  display encoding (clip + gamma) through a fine 1D table: u = o^(1/4) makes
-//  the curve smooth near black, 4096 steps keep it within 1e-6 of the formula
+//  display encoding (clip + gamma) through a fine 1D table indexed by the bits
+//  of the float: 256 linear steps per octave from 2^-60 to 1 (no sqrt / pow per
+//  pixel), within ~1e-6 of the formula.  The table of each display is built
+//  once and shared.
 // ---------------------------------------------------------------------------
 class DFEncoder {
 public:
-    DFEncoder(int disp, float gamut) : gamut_(gamut) {
-        t_.resize(kN + 2);
-        for (int i = 0; i <= kN; i++) {
-            float u = (float)i / (float)kN;
-            t_[i] = df_display_encode(u * u * u * u, disp);
-        }
-        t_[kN + 1] = t_[kN];
-    }
-    float enc(float o) const {
+    DFEncoder(int disp, float gamut) : gamut_(gamut), t_(table(disp)) {}
+    DF_INLINE float enc(float o) const {
         o = o > 0.0f ? (o < 1.0f ? o : 1.0f) : 0.0f;          // NaN -> 0
-        float u = std::sqrt(std::sqrt(o)) * (float)kN;
-        int i = (int)u;
-        float f = u - (float)i;
-        return t_[i] + (t_[i + 1] - t_[i]) * f;
+        if (o < kMin) return t_[0] + (t_[1] - t_[0]) * (o * (1.0f / kMin));
+        uint32_t b;
+        std::memcpy(&b, &o, 4);
+        const uint32_t i = (b >> kShift) - kBase;               // octave and top 8 mantissa bits
+        const float f = (float)(b & ((1u << kShift) - 1u)) * (1.0f / (float)(1u << kShift));
+        return t_[i + 2] + (t_[i + 3] - t_[i + 2]) * f;
     }
-    float3 operator()(float3 o) const {
-        o = df_gamut_compress(o, gamut_);
+    DF_INLINE float3 operator()(float3 o) const {
+        if (!(o.x >= 0.0f && o.y >= 0.0f && o.z >= 0.0f)) o = df_gamut_compress(o, gamut_);   // (no-op otherwise)
         return make_float3(enc(o.x), enc(o.y), enc(o.z));
     }
 
 private:
+    static constexpr float kMin = 8.67361738e-19f;              // 2^-60
+    static const int kShift = 15;                               // 23 - 8 mantissa bits
+    static const uint32_t kBase = (uint32_t)(127 - 60) << 8;   // index of 2^-60
+    static const int kN = 60 * 256;                             // entries from 2^-60 to 1
+    // t[0] = encode(0), t[1] = encode(2^-60) (= t[2]); t[i + 2] = encode(value with bits (i + kBase) << 15)
+    static const float* table(int disp) {
+        static std::mutex m;
+        static std::vector<std::pair<int, std::unique_ptr<float[]>>> all;
+        std::lock_guard<std::mutex> lk(m);
+        for (auto& e : all) if (e.first == disp) return e.second.get();
+        std::unique_ptr<float[]> t(new float[kN + 4]);
+        t[0] = df_display_encode(0.0f, disp);
+        for (int i = 0; i <= kN + 1; i++) {
+            const uint32_t b = ((uint32_t)i + kBase) << kShift;
+            float v;
+            std::memcpy(&v, &b, 4);
+            t[i + 2] = df_display_encode(std::min(v, 1.0f), disp);
+        }
+        t[1] = t[2];
+        all.emplace_back(disp, std::move(t));
+        return all.back().second.get();
+    }
     float gamut_;
-    static const int kN = 4096;
-    std::vector<float> t_;
+    const float* t_;
 };
 
 // ---------------------------------------------------------------------------
@@ -206,6 +224,24 @@ public:
             if (++ib == NB) ib = 0;
             return k != 0.0f ? v + k * (v * v - 1.0f) : v;
         }
+        // the whole row at once: o[x] = at(x) for x = 0 .. W-1 (straight runs between the plate
+        // wrap points, so the compiler can use SIMD)
+        void fill(float* o, int W) const {
+            int x = 0, ia = axo & (NA - 1), jb = ib;
+            while (x < W) {
+                const int len = std::min(W - x, std::min(NA - ia, NB - jb));
+                const float* pa = ra + ia;
+                const float* pb = rb + jb;
+                float* po = o + x;
+                for (int j = 0; j < len; j++) po[j] = pa[j] * wa + pb[j] * wb;
+                x += len;
+                ia = (ia + len) & (NA - 1);
+                jb += len;
+                if (jb == NB) jb = 0;
+            }
+            if (k != 0.0f)
+                for (int j = 0; j < W; j++) o[j] = o[j] + k * (o[j] * o[j] - 1.0f);
+        }
     };
     // rough 0.45 = the classic DaviFilm grain (same as the DCTL); more = the coarse octave dominates and
     // the grain clumps (dye clouds: a skewed, not gaussian, distribution); less = finer, smoother grain
@@ -216,12 +252,15 @@ public:
         wa = a / n; wb = b / n;
         k = 0.28f * std::max(rough - 0.45f, 0.0f);
     }
-    Layer layer(int y, unsigned key, float rough = 0.45f) const {
+    // key = frame seed; slot = colour layer 0..3.  The layers of one frame read the SAME plate rows
+    // at x offsets 1/4 plate apart (independent noise, and the 4 layers share one row in the CPU
+    // cache instead of reading 4 random rows of the 25 MB plates per picture row)
+    Layer layer(int y, unsigned key, float rough = 0.45f, int slot = 0) const {
         unsigned h1 = df_hash_u(key * 2654435761u + 0x68e31da4u);
         unsigned h2 = df_hash_u(h1 ^ 0xb5297a4du);
         unsigned h3 = df_hash_u(h2 + 0x1b56c4e9u);
-        const int axo = (int)(h1 & (NA - 1)), ayo = (int)((h1 >> 16) & (NA - 1));
-        const int bxo = (int)(h2 % NB), byo = (int)(h3 % NB);
+        const int axo = (int)((h1 + (unsigned)slot * (NA / 4)) & (NA - 1)), ayo = (int)((h1 >> 16) & (NA - 1));
+        const int bxo = (int)((h2 % NB + (unsigned)slot * (NB / 4)) % NB), byo = (int)(h3 % NB);
         Layer L{&A_[(size_t)((y + ayo) & (NA - 1)) * NA], &B_[(size_t)((y + byo) % NB) * NB], axo, bxo, 0.0f, 0.0f, 0.0f};
         weights(rough, L.wa, L.wb, L.k);
         return L;
@@ -296,25 +335,29 @@ struct DFRowScratch {
 inline void dfGrainRow(const DFGrainPlates& pl, DFGrainScratch& s, int W, int y, float chroma, int seed,
                        float3 rough = make_float3(0.45f, 0.45f, 0.45f)) {
     s.n.resize(W);
+    s.f.resize((size_t)W * 4);
     float3* n = s.n.data();
-    const unsigned k = (unsigned)seed * 4u;
+    float* fm = s.f.data();
+    float* fr = fm + W;
+    float* fg = fr + W;
+    float* fb = fg + W;
+    const unsigned k = (unsigned)seed;
     const float cm = 1.0f - chroma;
     if (chroma <= 0.0f) {
-        DFGrainPlates::Layer m = pl.layer(y, k, rough.x);
-        for (int x = 0; x < W; x++) n[x] = df_f3(m.at(x) * cm);
-    } else if (chroma >= 1.0f) {
-        DFGrainPlates::Layer r = pl.layer(y, k + 1u, rough.x), g = pl.layer(y, k + 2u, rough.y), b = pl.layer(y, k + 3u, rough.z);
-        for (int x = 0; x < W; x++) {
-            const float vr = r.at(x), vg = g.at(x), vb = b.at(x);
-            n[x] = make_float3(vr * chroma, vg * chroma, vb * chroma);
-        }
+        pl.layer(y, k, rough.x, 0).fill(fm, W);
+        for (int x = 0; x < W; x++) n[x] = df_f3(fm[x] * cm);
+        return;
+    }
+    pl.layer(y, k, rough.x, 1).fill(fr, W);
+    pl.layer(y, k, rough.y, 2).fill(fg, W);
+    pl.layer(y, k, rough.z, 3).fill(fb, W);
+    if (chroma >= 1.0f) {
+        for (int x = 0; x < W; x++) n[x] = make_float3(fr[x] * chroma, fg[x] * chroma, fb[x] * chroma);
     } else {
-        DFGrainPlates::Layer m = pl.layer(y, k, rough.y), r = pl.layer(y, k + 1u, rough.x), g = pl.layer(y, k + 2u, rough.y),
-                             b = pl.layer(y, k + 3u, rough.z);
+        pl.layer(y, k, rough.y, 0).fill(fm, W);
         for (int x = 0; x < W; x++) {
-            const float vm = m.at(x) * cm;
-            const float vr = r.at(x), vg = g.at(x), vb = b.at(x);
-            n[x] = make_float3(vm + vr * chroma, vm + vg * chroma, vm + vb * chroma);
+            const float vm = fm[x] * cm;
+            n[x] = make_float3(vm + fr[x] * chroma, vm + fg[x] * chroma, vm + fb[x] * chroma);
         }
     }
 }
@@ -436,6 +479,26 @@ private:
     Block buf_;
 };
 
+// one colour stage per pixel: LUT where accurate, else the exact function; then (optional)
+// display encoding.  No LUT = the stage is not used (identity).
+struct DFStageEval {
+    const DFLut3D* L;
+    const DFColorFn* fn;
+    std::atomic<long>* miss;                 // counts exact pixels (DF_PROFILE)
+    const DFEncoder* enc;
+    DFStageEval(const DFLut3D* l, const DFColorFn* f, std::atomic<long>* m, const DFEncoder* e = nullptr)
+        : L(l), fn(f), miss(m), enc(e) {}
+    DF_INLINE float3 operator()(float3 c) const {
+        if (!L) return c;
+        float3 o;
+        if (!L->lookup(c, o)) {
+            if (miss) (*miss)++;
+            o = (*fn)(c);
+        }
+        return enc ? (*enc)(o) : o;
+    }
+};
+
 // ---------------------------------------------------------------------------
 //  the renderer
 // ---------------------------------------------------------------------------
@@ -480,26 +543,21 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readSrc, 
     std::shared_ptr<const DFLut3D> beforeL;
     if (view == DV_SPLIT && P.beforeOut) beforeL = cache.get(5, P.beforeOut);
 
+    if (prof.on)
+        for (const DFLut3D* L : {gradeL.get(), filmL.get(), outL.get()})
+            if (L) std::fprintf(stderr, "  [df] lut: cells tested exactly %.1f %%, flagged %.2f %%\n", 100.0 * L->exact, 100.0 * L->flagged);
     prof.lap("luts");
     std::atomic<long> miss[3] = {{0}, {0}, {0}};
-    auto lutOr = [&](const DFLut3D& L, float3 c, const DFColorFn& fn, int k) {
-        float3 o;
-        if (L.lookup(c, o)) return o;
-        if (prof.on) miss[k]++;
-        return fn(c);
-    };
-    auto grade = [&](float3 s) { return gradeL ? lutOr(*gradeL, s, P.grade.fn, 0) : s; };
-    auto film = [&](float3 d) { return filmL ? lutOr(*filmL, d, P.film.fn, 1) : d; };
+    // the per pixel stage calls are small structs with forced-inline calls (lambdas calling
+    // lambdas were left as real function calls by the compilers: ~1/3 of the pixel time)
+    const DFStageEval grade(gradeL.get(), &P.grade.fn, prof.on ? &miss[0] : nullptr);
+    const DFStageEval film(filmL.get(), &P.film.fn, prof.on ? &miss[1] : nullptr);
     std::unique_ptr<DFEncoder> outEnc, inspEnc;
     if (outL && P.output.encode >= 0) outEnc.reset(new DFEncoder(P.output.encode, P.output.gamut));
     if (inspL && P.inspectOut.encode >= 0) inspEnc.reset(new DFEncoder(P.inspectOut.encode, P.inspectOut.gamut));
     std::unique_ptr<DFEncoder> beforeEnc;
     if (beforeL && P.beforeOut.encode >= 0) beforeEnc.reset(new DFEncoder(P.beforeOut.encode, P.beforeOut.gamut));
-    auto out = [&](float3 d) {
-        if (!outL) return d;
-        float3 o = lutOr(*outL, d, P.output.fn, 2);
-        return outEnc ? (*outEnc)(o) : o;
-    };
+    const DFStageEval out(outL.get(), &P.output.fn, prof.on ? &miss[2] : nullptr, outEnc.get());
     auto before = [&](float3 d) {               // split view, left side: no film look, no print
         if (!beforeL) return out(d);
         float3 o = dfLutOr(*beforeL, d, P.beforeOut.fn);
@@ -549,9 +607,12 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readSrc, 
             for (int y = gy * f; y < std::min(H, gy * f + f); y++) {
                 readRow(y, src.data());
                 float3* gr = graded ? graded.data() + (size_t)y * W : nullptr;
+                // two short loops (see the pixel pass): grade the row, then find its energy
+                float3* dr = gr ? gr : src.data();
+                if (energyL) for (int x = 0; x < W; x++) dr[x] = dfLutOr(*energyL, src[x], P.energySrc.fn);
+                else for (int x = 0; x < W; x++) dr[x] = grade(src[x]);
                 for (int x = 0; x < W; x++) {
-                    float3 d = energyL ? dfLutOr(*energyL, src[x], P.energySrc.fn) : grade(src[x]);
-                    if (gr) gr[x] = d;
+                    const float3 d = dr[x];
                     if (!(d.x >= eDI || d.y >= eDI || d.z >= eDI)) {
                         if (P.halOn) he[x] = 0.0f;
                         if (P.bloomOn) { be[x * 3] = 0.0f; be[x * 3 + 1] = 0.0f; be[x * 3 + 2] = 0.0f; }
@@ -607,6 +668,33 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readSrc, 
         if (P.bloomOn) { rs.bloom.resize((size_t)W * 3); if (bloom.sampleRow(y, rs.bloom.data(), rs.tmp)) brow = rs.bloom.data(); }
         const bool fxRow = hrow || crow || brow;
         const float3 flick = df_f3(P.flicker);
+        if (view == DV_FINAL) {
+            // The normal view, one stage at a time over the row (same maths as the loop below).  A
+            // pixel is one long chain of dependent table reads (grade -> halation -> film LUT ->
+            // grain -> output LUT -> display table); in short separate loops the CPU works on
+            // several pixels at once instead of waiting on each read.
+            float3* t = dst;                                   // the row as it moves through the stages
+            for (int x = 0; x < W; x++) t[x] = (gr ? gr[x] : grade(src[x])) + flick;
+            if (fxRow) {
+                for (int x = 0; x < W; x++) {
+                    const float hv = hrow ? hrow[x] : 0.0f;
+                    const float cv = crow ? crow[x] : 0.0f;
+                    const float3 bv = brow ? make_float3(brow[x * 3], brow[x * 3 + 1], brow[x * 3 + 2]) : df_f3(0.0f);
+                    if (hv != 0.0f || cv != 0.0f || bv.x != 0.0f || bv.y != 0.0f || bv.z != 0.0f)
+                        t[x] = di.encode3(di.decode3(t[x]) + (tint * hv + tintCore * cv) * P.halAmt + bv * P.bloomAmt);
+                }
+            }
+            if (filmL) for (int x = 0; x < W; x++) t[x] = film(t[x]);
+            if (P.grainOn && grainRow) {
+                for (int x = 0; x < W; x++) {
+                    const float l = (t[x].x + t[x].y + t[x].z) * (1.0f / 3.0f);
+                    t[x] = t[x] + gn[x] * (grainK * resp((l - DF_DI_MID) * (1.0f / DF_DI_STOP)));
+                }
+            }
+            if (outL) for (int x = 0; x < W; x++) t[x] = out(t[x]);
+            writeRow(y, dst);
+            return;
+        }
         for (int x = 0; x < W; x++) {
             const float3 s = src[x];                       // (not read when 'graded' holds the row)
             if (view == DV_CARD) {                         // grain test card (ignores the picture)

@@ -511,8 +511,9 @@ public:
             const float st = f(STRENGTH), co = f(FILM_CON), sa = f(FILM_SAT), wa = f(WARMTH);
             P.film.name = phys ? "film.phys" : "film";
             if (phys) {
+                const DFFilm nf = df_fs_prepare(stock, proc, procAmt, co);
                 P.film.fn = [=](float3 d) {
-                    float3 o = df_di_encode3(df_fs_negative(df_di_decode3(d), stock, proc, procAmt, co, sa, wa, fm));
+                    float3 o = df_di_encode3(df_fs_negative_with(nf, df_di_decode3(d), sa, wa, fm));
                     return st >= 0.999f ? o : df_lerp3(d, o, st);
                 };
             } else {
