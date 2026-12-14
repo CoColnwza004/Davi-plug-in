@@ -72,6 +72,13 @@ struct DFPipe {
     bool bloomOn = false; float bloomAmt = 0, bloomRad = 3, bloomThr = 2.5f;
     bool haloViewWithBloom = false;          // "Halation Only" shows halation + bloom
     bool grainOn = false; float grainAmt = 0, grainSize = 1.4f, grainChroma = 0.3f, grainShadow = 0; int seed = 0;
+    // grain character per colour layer (0 = fine smooth T-grain .. 1 = coarse clumpy grain);
+    // x = red / mono layer, y = green, z = blue (the blue layer of colour film is the coarsest)
+    float3 grainRough = {0.45f, 0.45f, 0.45f};
+    float halCore = 0.0f;                    // share of the tight, warmer halation core (0 = one soft glow)
+    float halCoreHue = 20.0f;                // extra hue of the core (deg, + = more orange)
+    float weaveX = 0.0f, weaveY = 0.0f;      // gate weave of this frame (pixels)
+    float flicker = 0.0f;                    // exposure flicker of this frame (DI code value offset)
     float cardGrainScale = 1.0f;             // grain amount multiplier in the test card
     int view = DV_FINAL; float split = 0.5f, boost = 2.0f;
     bool splitBeforeIsSource = true;         // split left side: source, or the grade without film effects
@@ -193,19 +200,31 @@ public:
     struct Layer {
         const float* ra; const float* rb;
         int axo, ib;
+        float wa, wb, k;                          // octave weights, clumping (skew)
         float at(int x) {                         // call with x = 0, 1, 2, ... in order
-            float v = ra[(x + axo) & (NA - 1)] * (0.75f / 0.87f) + rb[ib] * (0.45f / 0.87f);
+            float v = ra[(x + axo) & (NA - 1)] * wa + rb[ib] * wb;
             if (++ib == NB) ib = 0;
-            return v;
+            return k != 0.0f ? v + k * (v * v - 1.0f) : v;
         }
     };
-    Layer layer(int y, unsigned key) const {
+    // rough 0.45 = the classic DaviFilm grain (same as the DCTL); more = the coarse octave dominates and
+    // the grain clumps (dye clouds: a skewed, not gaussian, distribution); less = finer, smoother grain
+    static void weights(float rough, float& wa, float& wb, float& k) {
+        rough = rough < 0.0f ? 0.0f : (rough > 1.0f ? 1.0f : rough);
+        const float a = 0.75f + 0.55f * (rough - 0.45f), b = 0.45f - 0.45f * (rough - 0.45f);
+        const float n = 0.87f * std::sqrt((a * a + b * b) / (0.75f * 0.75f + 0.45f * 0.45f));
+        wa = a / n; wb = b / n;
+        k = 0.28f * std::max(rough - 0.45f, 0.0f);
+    }
+    Layer layer(int y, unsigned key, float rough = 0.45f) const {
         unsigned h1 = df_hash_u(key * 2654435761u + 0x68e31da4u);
         unsigned h2 = df_hash_u(h1 ^ 0xb5297a4du);
         unsigned h3 = df_hash_u(h2 + 0x1b56c4e9u);
         const int axo = (int)(h1 & (NA - 1)), ayo = (int)((h1 >> 16) & (NA - 1));
         const int bxo = (int)(h2 % NB), byo = (int)(h3 % NB);
-        return Layer{&A_[(size_t)((y + ayo) & (NA - 1)) * NA], &B_[(size_t)((y + byo) % NB) * NB], axo, bxo};
+        Layer L{&A_[(size_t)((y + ayo) & (NA - 1)) * NA], &B_[(size_t)((y + byo) % NB) * NB], axo, bxo, 0.0f, 0.0f, 0.0f};
+        weights(rough, L.wa, L.wb, L.k);
+        return L;
     }
     void fieldRow(float* out, int W, int y, unsigned key) const {
         Layer L = layer(y, key);
@@ -269,27 +288,29 @@ struct DFGrainScratch { std::vector<float> f; std::vector<float3> n; };
 struct DFRowScratch {
     DFGrainScratch grain;
     std::vector<float3> src, dst;
-    std::vector<float> hal, bloom, tmp;
+    std::vector<float> hal, halCore, bloom, tmp;
 };
 
 // grain noise n for row y:  grain = n * (amount * 0.030 * response)
 // (mono layer * (1 - chroma) + one layer per channel * chroma, in one sweep)
-inline void dfGrainRow(const DFGrainPlates& pl, DFGrainScratch& s, int W, int y, float chroma, int seed) {
+inline void dfGrainRow(const DFGrainPlates& pl, DFGrainScratch& s, int W, int y, float chroma, int seed,
+                       float3 rough = make_float3(0.45f, 0.45f, 0.45f)) {
     s.n.resize(W);
     float3* n = s.n.data();
     const unsigned k = (unsigned)seed * 4u;
     const float cm = 1.0f - chroma;
     if (chroma <= 0.0f) {
-        DFGrainPlates::Layer m = pl.layer(y, k);
+        DFGrainPlates::Layer m = pl.layer(y, k, rough.x);
         for (int x = 0; x < W; x++) n[x] = df_f3(m.at(x) * cm);
     } else if (chroma >= 1.0f) {
-        DFGrainPlates::Layer r = pl.layer(y, k + 1u), g = pl.layer(y, k + 2u), b = pl.layer(y, k + 3u);
+        DFGrainPlates::Layer r = pl.layer(y, k + 1u, rough.x), g = pl.layer(y, k + 2u, rough.y), b = pl.layer(y, k + 3u, rough.z);
         for (int x = 0; x < W; x++) {
             const float vr = r.at(x), vg = g.at(x), vb = b.at(x);
             n[x] = make_float3(vr * chroma, vg * chroma, vb * chroma);
         }
     } else {
-        DFGrainPlates::Layer m = pl.layer(y, k), r = pl.layer(y, k + 1u), g = pl.layer(y, k + 2u), b = pl.layer(y, k + 3u);
+        DFGrainPlates::Layer m = pl.layer(y, k, rough.y), r = pl.layer(y, k + 1u, rough.x), g = pl.layer(y, k + 2u, rough.y),
+                             b = pl.layer(y, k + 3u, rough.z);
         for (int x = 0; x < W; x++) {
             const float vm = m.at(x) * cm;
             const float vr = r.at(x), vg = g.at(x), vb = b.at(x);
@@ -421,8 +442,30 @@ private:
 //  readRow(y, float3* row)        : source row y (y = 0 is the TOP of the picture)
 //  writeRow(y, const float3* row) : result row y
 template <class Read, class Write>
-void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, Write&& writeRow) {
+void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readSrc, Write&& writeRow) {
     if (W <= 0 || H <= 0) return;
+    // gate weave: the whole picture moves a fraction of a pixel per frame (bilinear resample)
+    const bool weave = (P.weaveX != 0.0f || P.weaveY != 0.0f) && W > 2 && H > 2;
+    auto readRow = [&](int y, float3* out) {
+        if (!weave) { readSrc(y, out); return; }
+        thread_local std::vector<float3> r0, r1;
+        r0.resize(W); r1.resize(W);
+        const float fy = (float)y - P.weaveY;
+        int y0 = (int)std::floor(fy);
+        const float ty = fy - (float)y0;
+        const int ya = std::min(std::max(y0, 0), H - 1), yb = std::min(std::max(y0 + 1, 0), H - 1);
+        readSrc(ya, r0.data());
+        if (ty > 1.0e-4f && yb != ya) {
+            readSrc(yb, r1.data());
+            for (int x = 0; x < W; x++) r0[x] = r0[x] + (r1[x] - r0[x]) * ty;
+        }
+        const int sx = (int)std::floor(P.weaveX);
+        const float tx = P.weaveX - (float)sx;              // out[x] = in[x - weaveX]
+        for (int x = 0; x < W; x++) {
+            const int xa = std::min(std::max(x - sx - 1, 0), W - 1), xb = std::min(std::max(x - sx, 0), W - 1);
+            out[x] = r0[xb] + (r0[xa] - r0[xb]) * tx;
+        }
+    };
     const int view = (P.view >= 0 && P.view < DV_COUNT) ? P.view : DV_FINAL;
     DFProfile prof;
 
@@ -471,7 +514,8 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
     // ---- halation / bloom energy on a reduced grid -------------------------
     const float halT = df_halation_threshold(P.halThr), bloomT = df_halation_threshold(P.bloomThr);
     const DFDiCodec& di = dfDiCodec();
-    DFBlurGrid halo, bloom;
+    DFBlurGrid halo, haloCore, bloom;
+    const bool core = P.halOn && P.halCore > 0.0f;
     // the energy pass grades every pixel anyway: keep the result for the pixel pass
     // (saves a second grade lookup and source read per pixel)
     DFFrameBuffer graded;
@@ -483,6 +527,13 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
         int f = DFBlurGrid::factorFor(P.halOn ? sh : sb);
         if (P.halOn && P.bloomOn) f = std::min(DFBlurGrid::factorFor(sh), DFBlurGrid::factorFor(sb));
         if (P.halOn) halo.init(W, H, 1, sh, f);
+        if (core) {
+            // own (finer) grid; its factor divides f so row groups of the energy pass never share a grid row
+            // (a gaussian of >= 0.75 grid cells still samples smoothly with the bilinear read-back)
+            int fc = f;
+            while (fc > 1 && (f % fc || sh * 0.3f / (float)fc < 0.75f)) fc--;
+            haloCore.init(W, H, 1, sh * 0.3f, fc);
+        }
         if (P.bloomOn) bloom.init(W, H, 3, sb, f);
         const int gh = (H + f - 1) / f;
         // below this DI code value a pixel gives no energy at all (halation starts at
@@ -511,16 +562,20 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
                     if (P.bloomOn) { float3 e = df_bloom_energy_t(lin, bloomT); be[x * 3] = e.x; be[x * 3 + 1] = e.y; be[x * 3 + 2] = e.z; }
                 }
                 if (P.halOn) halo.accumulateRow(y, he.data());
+                if (core) haloCore.accumulateRow(y, he.data());
                 if (P.bloomOn) bloom.accumulateRow(y, be.data());
             }
         });
         prof.lap("energy");
         if (P.halOn) halo.blur();
+        if (core) haloCore.blur();
         if (P.bloomOn) bloom.blur();
         prof.lap("blur");
     }
 
-    const float3 tint = df_halation_tint(P.halHue, P.halSat);
+    // halation: a soft red tail + (film stocks) a tight, hotter and more orange core
+    const float3 tint = df_halation_tint(P.halHue, P.halSat) * (1.0f - (core ? P.halCore : 0.0f));
+    const float3 tintCore = df_halation_tint(P.halHue + P.halCoreHue, P.halSat * 0.85f) * (core ? P.halCore : 0.0f);
     const bool needGrain = (P.grainOn || view == DV_CARD) && P.grainAmt > 0.0f;
     std::shared_ptr<const DFGrainPlates> plates;
     const DFGrainResponse resp(needGrain ? P.grainShadow : 0.0f);
@@ -540,15 +595,18 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
         float3* dst = rs.dst.data();
         const float3* gr = graded ? graded.data() + (size_t)y * W : nullptr;
         if (!gr || (view == DV_SPLIT && P.splitBeforeIsSource)) readRow(y, src);
-        if (needGrain) dfGrainRow(*plates, gs, W, y, P.grainChroma, P.seed);
+        if (needGrain) dfGrainRow(*plates, gs, W, y, P.grainChroma, P.seed, P.grainRough);
         const bool grainRow = needGrain;
         const float3* gn = needGrain ? gs.n.data() : nullptr;
         // halation / bloom for the whole row (nullptr: nothing reaches this row)
         const float* hrow = nullptr;
+        const float* crow = nullptr;
         const float* brow = nullptr;
         if (P.halOn) { rs.hal.resize(W); if (halo.sampleRow(y, rs.hal.data(), rs.tmp)) hrow = rs.hal.data(); }
+        if (core) { rs.halCore.resize(W); if (haloCore.sampleRow(y, rs.halCore.data(), rs.tmp)) crow = rs.halCore.data(); }
         if (P.bloomOn) { rs.bloom.resize((size_t)W * 3); if (bloom.sampleRow(y, rs.bloom.data(), rs.tmp)) brow = rs.bloom.data(); }
-        const bool fxRow = hrow || brow;
+        const bool fxRow = hrow || crow || brow;
+        const float3 flick = df_f3(P.flicker);
         for (int x = 0; x < W; x++) {
             const float3 s = src[x];                       // (not read when 'graded' holds the row)
             if (view == DV_CARD) {                         // grain test card (ignores the picture)
@@ -565,15 +623,16 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readRow, 
                 dst[x] = out(c + g);
                 continue;
             }
-            const float3 a = gr ? gr[x] : grade(s);
+            const float3 a = (gr ? gr[x] : grade(s)) + flick;
             float3 lin = df_f3(0.0f), haloC = df_f3(0.0f), bloomC = df_f3(0.0f), tdi = a;
             if (view == DV_MASK) lin = df_di_decode3(a);
             if (fxRow) {
                 float hv = hrow ? hrow[x] : 0.0f;
+                float cv = crow ? crow[x] : 0.0f;
                 float3 bv = brow ? make_float3(brow[x * 3], brow[x * 3 + 1], brow[x * 3 + 2]) : df_f3(0.0f);
-                if (hv != 0.0f || bv.x != 0.0f || bv.y != 0.0f || bv.z != 0.0f) {   // far from highlights nothing is added
+                if (hv != 0.0f || cv != 0.0f || bv.x != 0.0f || bv.y != 0.0f || bv.z != 0.0f) {   // far from highlights nothing is added
                     if (view != DV_MASK) lin = di.decode3(a);
-                    haloC = tint * (hv * P.halAmt);
+                    haloC = (tint * hv + tintCore * cv) * P.halAmt;
                     bloomC = bv * P.bloomAmt;
                     tdi = di.encode3(lin + haloC + bloomC);
                 }

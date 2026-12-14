@@ -40,7 +40,7 @@ def stock_row(s):
     r[30:39] = s.P.ravel()
     r[39:48] = s.Ainv.ravel(); r[48:51] = s.Abase
     r[51:60] = s.AinvX.ravel(); r[60:63] = s.AbaseX
-    r[63:66] = s.tsh; r[66:69] = s.thi
+    r[63:66] = s.tsh; r[66:69] = s.thi; r[69:72] = s.cast
     return r
 
 

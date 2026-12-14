@@ -9,6 +9,16 @@
 | **DCTL** (`dctl/DaviFilm/`) | Resolve **Studio** | ทำงานบน GPU เร็วมาก, แก้โค้ดเองได้ |
 | **LUT .cube** (`luts/`) | ทุกเวอร์ชัน / ทุกโปรแกรม | เบาที่สุด (แต่ LUT ใส่ halation/grain ไม่ได้) |
 
+### ⭐ เวอร์ชัน 1.4 — ฟิล์มใหม่ 22 ตัว, เกรน/halation มีคาแรคเตอร์, พรีเซ็ตเกรดสี 83 แบบ
+* **ฟิล์มเพิ่ม 22 ตัว (รวม 74)**: Kodak Kodachrome 64, Pro Image 100, Aerochrome III (อินฟราเรดสี) · Fujifilm Velvia 100, Natura 1600, Superia 200 ·
+  **Agfa** Vista 200, Precisa CT 100, APX 100 · Lomography Redscale XR, LomoChrome Color '92, X-Pro Slide 200, Earl Grey, Potsdam Kino, Fantome Kino ·
+  **Rollei** Retro 80S, Infrared 400 · **Fomapan** 100 / 400 · **Kentmere** Pan 400 · Ilford Ortho Plus 80 · CineStill BwXX ([รายละเอียด](docs/FILM_STOCKS.md))
+* **เกรนแบบฟิล์มจริงแยกตามฟิล์ม**: เกรนแต่ละชั้นสีขนาดต่างกัน (ชั้นน้ำเงินหยาบสุด), T-grain เนียน vs cubic grain / Lomo จับก้อน, เกรนสีมาก-น้อยตามฟิล์ม
+  + ปุ่มใหม่ **Grain Texture**, **Gate Weave** (ภาพขยับทีละเฟรมแบบฟิล์มวิ่งในกล้อง), **Exposure Flicker**
+* **Halation มีคาแรคเตอร์ตามฟิล์ม**: แกนร้อนสีส้มใกล้ไฟ + หางสีแดง · CineStill / BwXX แดงและกว้างที่สุด, Portra / Gold ออกส้ม, สไลด์แคบ, ขาวดำเป็นสีเทา
+* **Look Preset 83 แบบ** (เดิม 32): เพิ่ม **สไตล์หนังดัง** 19 แบบ (Teal & Orange, Desert Epic, Neon Noir, Matrix green, Fincher, Wes pastel, Wong Kar-wai neon, Barbie pink, Euphoria ...)
+  และ **เทรนด์โซเชียล** 19 แบบ (Kodak Summer, Classic Chrome, Moody Teal, Clean Girl, Korean Cafe, Japanese Airy, Y2K Digicam, 90s Disposable ...) — ตั้งเกรดสีให้ด้วย
+
 ### ⭐ เวอร์ชัน 1.3 — สีฟิล์มแบบฟิล์มจริง (Physical Film)
 * **Color Science ใหม่**: จำลองฟิล์มทีละขั้นแบบแล็บ — ชั้นไวแสงของเนกาทีฟ → เส้นโค้ง D-log E → inter-layer effect →
   สีย้อม + orange mask → **เครื่องพิมพ์แบบ spectral** (printer lights) → print stock → จอ ([อธิบายละเอียด](docs/FILM_SCIENCE.md))

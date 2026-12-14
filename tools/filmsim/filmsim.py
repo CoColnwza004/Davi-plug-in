@@ -234,7 +234,7 @@ class Stock:
     def __init__(self, name, kind="neg", sensB=(445, 25, 30), sensG=(545, 28, 26), sensR=(645, 26, 20),
                  sens_mix=None, gamma=(0.6, 0.6, 0.6), dmin=(0.25, 0.25, 0.25), dmid=(1.1, 1.1, 1.1),
                  dmax=(3.0, 3.0, 3.0), toe=0.12, sh=0.35, dir=0.3, dirmix=None, dyes="kodak_ecn", mask=0.85,
-                 silver=0.0, cross=0, enc=None, fourth=0.0, tsh=(0, 0, 0), thi=(0, 0, 0)):
+                 silver=0.0, cross=0, enc=None, fourth=0.0, tsh=(0, 0, 0), thi=(0, 0, 0), cast=(0, 0, 0)):
         self.name = name
         self.kind = {"neg": KIND_NEG, "rev": KIND_REV, "bw": KIND_BW}[kind]
         S = np.stack([sens(*sensR), sens(*sensG), sens(*sensB)])
@@ -253,6 +253,7 @@ class Stock:
         self.mask = float(mask) if self.kind == KIND_NEG else 0.0
         self.silver, self.cross = float(silver), int(cross)
         self.tsh, self.thi = np.array(tsh, float), np.array(thi, float)   # shadow / highlight colour (+ = more of it)
+        self.cast = np.array(cast, float)                                  # colour cast at every level (redscale ...)
         self.enc = float(enc if enc is not None else (1.8 if self.kind == KIND_REV else ENC))
         ds = NEG_DYES[self.dyes][1]
         # negative: printing density -> dye amounts (through the reference printer)
@@ -327,7 +328,7 @@ class Prepared:
         D = self.curve(x)
         xm = x.mean(-1, keepdims=True)
         ws = 1.0 - smooth(-1.2, 0.0, xm); wh = smooth(0.0, 1.2, xm)
-        D = D + self.sgn * (self.st.tsh * ws + self.st.thi * wh)
+        D = D + self.sgn * (self.st.tsh * ws + self.st.thi * wh + self.st.cast)
         g = self.gamma * self.sgn
         n = (D - self.Dg0) / g
         n = n + self.dir * (n - n @ self.st.P.T)

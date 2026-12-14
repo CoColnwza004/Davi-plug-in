@@ -86,7 +86,11 @@ for sid, st in enumerate(L.STOCKS):
     Y = o @ np.array([0.27411851, 0.87363190, -0.14775041])
     check(np.all(np.diff(Y) > -1e-6), "stock %d %s: grey scale not monotonic" % (sid, st.name))
     mid = o[len(g) * 6 // 11]
-    check(np.abs(np.log2(mid / mid.mean())).max() < 0.03, "stock %d %s: 18%% grey not neutral %s" % (sid, st.name, mid))
+    if np.any(st.cast != 0):            # stocks with a built-in colour cast (redscale, vintage): cast goes the right way
+        got = np.log2(mid / mid.mean())
+        check(np.dot(got - got.mean(), st.cast - st.cast.mean()) > 0, "stock %d %s: cast goes the wrong way %s" % (sid, st.name, mid))
+    else:
+        check(np.abs(np.log2(mid / mid.mean())).max() < 0.03, "stock %d %s: 18%% grey not neutral %s" % (sid, st.name, mid))
 for pid in range(1, len(L.PRINTS)):
     for proc in range(10):
         v = run(["neg", 13, proc, 1, 1, 1, 0, 0], lin)

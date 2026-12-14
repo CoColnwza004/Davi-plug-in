@@ -29,18 +29,18 @@ Input (กล้อง Log) → White Balance → Contrast → RGB Mixer → Col
 | กลุ่ม | พารามิเตอร์ | ทำอะไร |
 |---|---|---|
 | **View / Inspector** | View, Split Position, View Boost, Show Legend, Zebra High / Low | เลือกสิ่งที่เห็นบนจอ (ดูตารางด้านล่าง) |
-| **Look Preset / Node Role** | Look Preset (32 แบบ), Node Role | พรีเซ็ตเลือกฟิล์ม + การล้าง + print + ขนาดฟิล์ม + เกรน + halation ให้ทีเดียว · Node Role ตั้งโหนดสำหรับ PowerGrade (ดู [powergrade/README.md](../powergrade/README.md)) |
+| **Look Preset / Node Role** | Look Preset (83 แบบ: ฟิล์ม, สไตล์หนังดัง, เทรนด์โซเชียล), Node Role | พรีเซ็ตเลือกฟิล์ม + การล้าง + print + ขนาดฟิล์ม + เกรน + halation + เกรดสี (Tone / Color Separation / Printer Lights) ให้ทีเดียว · Node Role ตั้งโหนดสำหรับ PowerGrade (ดู [powergrade/README.md](../powergrade/README.md)) |
 | **1. Input** | Camera Log, Exposure Stops | ถอดรหัส Log ของกล้องเข้าพื้นที่ทำงาน DaVinci Wide Gamut / Intermediate |
 | **2. White Balance** | Temperature, Tint, Red / Green / Blue Gain | สมดุลแสงขาวแบบ CAT02 (+ อุ่น, − เย็น / + ม่วง, − เขียว) |
 | **3. Contrast** | Contrast, Pivot, Shadows, Highlights, Black Point, Highlight Rolloff, Contrast Mode | คอนทราสต์ใน log รอบเทา 18% |
 | **4. RGB Mixer** | Red/Green/Blue from R/G/B (9 ค่า), Preserve Brightness, Offset R/G/B, Contrast R/G/B, Monochrome | แยก / ผสมช่องสี RGB |
 | **5. Color Separation** | Hue / Sat / Lum ของ แดง, เหลือง-ผิว, เขียว, ฟ้า, น้ำเงิน, ม่วง + Global Saturation | ปรับสีทีละช่วงสี |
 | **6. Tone** | Shadow / Midtone / Highlight Hue + Amount, Balance, Fade, Saturation, Vibrance, Color Density | ทำโทน (split toning), ดำแบบ matte |
-| **7. Film Negative + Development** | **Color Science** (Physical Film v1.3 / Classic v1.2), Negative Film Stock (52 แบบ), Development (10 แบบ), Development Strength, Look Strength, Film Exposure, Film Contrast (gamma), Film Color Density, Camera Filter Warm-Cool | ฟิล์มที่ใส่กล้อง + วิธีล้าง — สี, คอนทราสต์, เกรน และ halation ของฟิล์มแต่ละตัวมาด้วยอัตโนมัติ |
+| **7. Film Negative + Development** | **Color Science** (Physical Film v1.3 / Classic v1.2), Negative Film Stock (74 แบบ), Development (10 แบบ), Development Strength, Look Strength, Film Exposure, Film Contrast (gamma), Film Color Density, Camera Filter Warm-Cool | ฟิล์มที่ใส่กล้อง + วิธีล้าง — สี, คอนทราสต์, เกรน และ halation ของฟิล์มแต่ละตัวมาด้วยอัตโนมัติ |
 | **8. Print** | Print Stock (11 แบบ + None), Print Exposure, Printer Light R/G/B, Print Contrast, Print Black Density, Print Highlight Rolloff, Print Saturation, Print Flash, **Print Process** (Normal / Bleach Bypass / ENR-CCE), **Print Silver Retention**, Toning + Amount, Print Strength | ฟิล์มพิมพ์ / การสแกน ที่เปลี่ยนเนกาทีฟเป็นภาพบนจอ (ต้องเปิด Output) |
 | **9. Halation** | Amount, Radius (% ของความกว้างภาพ), Threshold (stop เหนือเทา 18%), Hue, Saturation | แสงเรืองสีแดง-ส้มรอบจุดสว่าง — ความแรงคูณตามฟิล์ม (CineStill ≈ 3 เท่า) ระยะคูณตามขนาดฟิล์ม |
 | **10. Bloom** | Amount, Radius, Threshold | แสงฟุ้งสีขาวรอบจุดสว่าง (ค่าเริ่มต้นปิดไว้ = 0) |
-| **11. Grain** | Amount, **Film Format**, Color, Shadow Bias, Seed, Animate Grain | เกรนฟิล์ม: ขนาดและความแรงมาจากฟิล์ม + ขนาดฟิล์ม (Super 8 … IMAX) + ความละเอียดภาพ เปลี่ยนลายทุกเฟรมอัตโนมัติ |
+| **11. Grain** | Amount, **Film Format**, Color, Shadow Bias, Seed, Animate Grain, **Grain Texture**, **Gate Weave**, **Exposure Flicker** | เกรนฟิล์ม: ขนาดและความแรงมาจากฟิล์ม + ขนาดฟิล์ม (Super 8 … IMAX) + ความละเอียดภาพ เปลี่ยนลายทุกเฟรมอัตโนมัติ |
 | **12. Output** | Enable Output, Display, Display Curve, Output Contrast, Mid Grey Level, Black Toe, White Point, Output Saturation, Hue Preserve, Gamut Compress | คืนจาก Log เป็นสีปกติสำหรับจอ (Display Curve ใช้เมื่อ Print Stock = None) ถ้าปิด *Enable Output* โหนดจะส่งออกเป็น DaVinci Intermediate (log) |
 
 ## Color Science: Physical Film (v1.3)

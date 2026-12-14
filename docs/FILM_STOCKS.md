@@ -1,4 +1,4 @@
-# คลังฟิล์มของ DaviFilm All-in-One (v1.2)
+# คลังฟิล์มของ DaviFilm All-in-One (v1.4)
 
 ลำดับการทำงานเหมือนฟิล์มจริง:
 **ฟิล์มเนกาทีฟในกล้อง → การล้าง (development) → ฟิล์มพิมพ์ / การสแกน (print) → จอ**
@@ -6,12 +6,12 @@
 
 > **หมายเหตุ:** สีของฟิล์มแต่ละตัวทำขึ้นจากลักษณะที่รู้จักกันทั่วไปของฟิล์มนั้น ๆ
 > (โทนสี คอนทราสต์ ความอิ่มสี เกรน และ halation) เพื่อใช้เกรดภาพ **ไม่ได้วัดจากข้อมูลของผู้ผลิต**
-> DaviFilm ไม่มีส่วนเกี่ยวข้องกับ Kodak, Fujifilm, CineStill, Lomography, Ilford หรือ Harman
+> DaviFilm ไม่มีส่วนเกี่ยวข้องกับ Kodak, Fujifilm, CineStill, Lomography, Ilford, Harman, Agfa, Rollei, Foma หรือ Kentmere
 > ชื่อฟิล์มใช้เพื่อบอกว่าพรีเซ็ตเลียนแบบฟิล์มตัวไหนเท่านั้น
 
 ![negatives](images/film_negatives_sheet.jpg)
 
-## 1. Negative Film Stock (ฟิล์มที่ใส่กล้อง) — 52 แบบ
+## 1. Negative Film Stock (ฟิล์มที่ใส่กล้อง) — 74 แบบ
 
 | # | ฟิล์ม | ลักษณะ | เกรน | Halation |
 |---|---|---|---|---|
@@ -51,6 +51,35 @@
 | 44, 45 | Lomography Berlin Kino 400, Lady Grey 400 | ขาวดำ | หยาบ | น้อย |
 | 46–50 | Ilford HP5 Plus, FP4 Plus, Delta 3200, Pan F Plus, XP2 Super | ขาวดำ (Delta 3200 เกรนหยาบที่สุด, Pan F ละเอียดที่สุด) | — | น้อย |
 | 51 | Harman Phoenix 200 | ทดลอง: คอนทราสต์สูง อุ่น halo แรง | หยาบ | 2.6× |
+| **ใหม่ v1.4** | | | | |
+| 52 | Kodak Kodachrome 64 | สไลด์ตำนาน: แดงลึก ดำลึก อุ่น คอนทราสต์สูง | ละเอียดมาก | น้อย |
+| 53 | Kodak Pro Image 100 | อุ่น อิ่มสี แบบเมืองร้อน | ละเอียด | ปกติ |
+| 54 | Kodak Aerochrome III (infrared) | อินฟราเรดสี: **ใบไม้ → แดง/ม่วงแดง** | กลาง | ปกติ |
+| 55 | Fujifilm Velvia 100 | สไลด์อิ่มสีจัด (นุ่มกว่า Velvia 50 นิด) | ละเอียดมาก | น้อย |
+| 56 | Fujifilm Natura 1600 | ISO สูง นุ่ม สีธรรมชาติ ถ่ายกลางคืน | หยาบ | ปกติ |
+| 57 | Fujifilm Superia 200 | สีสด เงาเขียวนิด ๆ | กลาง | ปกติ |
+| 58 | Agfa Vista 200 | แดงสด ฟ้าเย็น ลุคยุโรป | กลาง | ปกติ |
+| 59 | Agfa Precisa CT 100 | สไลด์ สะอาด ฟ้าใส (ยอดนิยมสำหรับ cross process) | ละเอียด | น้อย |
+| 60 | Agfa APX 100 | ขาวดำคลาสสิก | ละเอียด | น้อย |
+| 61 | Lomography Redscale XR 50-200 | ใส่ฟิล์มกลับด้าน: **ทั้งภาพแดง-ส้ม ไฮไลต์เหลือง** | กลาง | ปกติ |
+| 62 | LomoChrome Color '92 | วินเทจยุค 90 อุ่น สีจาง | กลาง | ปกติ |
+| 63 | Lomography X-Pro Slide 200 | สไลด์ล้างแบบ C-41: เงาฟ้า ไฮไลต์เหลือง-เขียว คอนทราสต์สูง | กลาง | ปกติ |
+| 64–66 | Lomography Earl Grey 100, Potsdam Kino 100, Fantome Kino 8 | ขาวดำ (Fantome Kino แข็งมาก ดำสนิท) | ละเอียด | น้อย |
+| 67 | Rollei Retro 80S | ขาวดำ ไวแดงถึงอินฟราเรดใกล้: ท้องฟ้าเข้ม | ละเอียด | น้อย |
+| 68 | Rollei Infrared 400 | ขาวดำอินฟราเรด: ฟ้ามืด แดง/ใบไม้สว่าง | กลาง | มากขึ้น |
+| 69, 70 | Fomapan 100 Classic, 400 Action | ขาวดำราคาประหยัด 400 เกรนหยาบมาก | ละเอียด / หยาบมาก | น้อย |
+| 71 | Kentmere Pan 400 | ขาวดำ เกรนหยาบ | หยาบ | น้อย |
+| 72 | Ilford Ortho Plus 80 | ขาวดำ **ไม่ไวแสงแดง**: ปาก/ผิวแดงเข้มขึ้น ฟ้าสว่าง | ละเอียด | น้อย |
+| 73 | CineStill BwXX | Double-X ไม่มีชั้นกัน halation: glow รอบไฟ | หยาบ | 1.6× |
+
+### เกรนและ halation ของแต่ละฟิล์ม (v1.4)
+* **เกรนแต่ละชั้นสี**: ชั้นน้ำเงินของฟิล์มสี (ชั้นบนสุด ไวที่สุด) เกรนหยาบที่สุด ชั้นเขียวละเอียดที่สุด → เกรนสีเป็น "ก้อนสี" แบบฟิล์มจริง
+* **ลักษณะเม็ดเกรน**: T-grain (T-Max, Delta, Acros, Pan F, Ortho, Retro 80S) เนียนละเอียด · cubic grain (Tri-X, HP5, Fomapan, Kentmere)
+  และ Lomography / Natura / Phoenix จับกลุ่มเป็นก้อน (dye cloud) · ปรับเองได้ที่ **Grain Texture**
+* **เกรนสี**: Lomography / Phoenix มีเกรนสีมาก, Portra / Ektar / สไลด์ น้อย, ขาวดำไม่มี (ปุ่ม Grain Color คูณตามฟิล์ม)
+* **Halation**: มี "แกน" ร้อนสีส้มใกล้ไฟ + หางสีแดงนุ่ม ๆ · CineStill / BwXX กว้างและแดงที่สุด (ไม่มีชั้นกัน halation),
+  Portra / Gold ออกส้ม, สไลด์แคบ, ขาวดำเป็นสีเทา
+* **Gate Weave / Exposure Flicker** (กลุ่ม Grain): ภาพขยับเล็กน้อยทีละเฟรมแบบฟิล์มวิ่งในกล้อง/เครื่องฉาย และแสงกะพริบเบา ๆ แบบกล้องเก่า
 
 ฟิล์มสไลด์ (reversal) เป็นภาพบวกอยู่แล้ว ให้ใช้ Print = **Slide Projection** หรือ **None**
 
@@ -108,10 +137,14 @@
 ขนาดเม็ดเกรนเป็นพิกเซลคำนวณจาก ฟิล์ม (เช่น 500T หยาบกว่า 50D) × ขนาดฟิล์ม × ความกว้างภาพ
 จึงดูเหมือนเดิมทั้งตอนเล่นแบบ proxy และตอน render เต็มความละเอียด · halation ก็กระจายกว้างขึ้นบนฟิล์มเล็ก
 
-## 5. Look Preset — 32 แบบ
+## 5. Look Preset — 83 แบบ
 
-เลือกในเมนู **Look Preset** แล้วปลั๊กอินจะตั้ง negative, การล้าง, print, ขนาดฟิล์ม, เกรน, halation และ bloom ให้
-จากนั้นปรับต่อได้ตามใจ (*Custom* = ไม่เปลี่ยนค่าที่ตั้งไว้)
+เลือกในเมนู **Look Preset** แล้วปลั๊กอินจะตั้ง negative, การล้าง, print, ขนาดฟิล์ม, เกรน, halation, bloom
+และ (ตั้งแต่ v1.4) **เกรดสีสร้างสรรค์** ในกลุ่ม Tone + Color Separation + Printer Lights ให้
+ค่า Exposure / White Balance / Contrast ของช็อตจะไม่ถูกเปลี่ยน จากนั้นปรับต่อได้ตามใจ (*Custom* = ไม่เปลี่ยนค่าที่ตั้งไว้)
+
+> พรีเซ็ต "Grade - ... style" ทำโทนสี **ในแนวเดียวกับ** หนัง/ศิลปินที่คนรู้จัก เพื่อเป็นจุดเริ่มต้นในการเกรด
+> ไม่ใช่การลอกสีของหนังเรื่องนั้นเป๊ะ ๆ และ DaviFilm ไม่มีส่วนเกี่ยวข้องกับผู้สร้างหนังเหล่านั้น
 
 ![presets](images/film_presets_sheet.jpg)
 
@@ -122,3 +155,6 @@
 | ฟิล์มถ่ายรูปยอดนิยม | Neon Night (CineStill 800T), Daylight Glow (CineStill 50D), Portrait (Portra 400), Fine Portrait (Portra 160), Pastel (Pro 400H), Golden Summer (Gold 200), Vivid Landscape (Ektar 100), Everyday Fuji (Superia 400), Slide Film (Velvia 50), Cross Process (E100 in C-41) |
 | Lomography / ทดลอง | Purple Dream, Muted City (Metropolis), Lomo Street (CN 400), Experimental Glow (Harman Phoenix) |
 | ขาวดำ | Film Noir 35mm (Double-X + 2302), Street B&W (Tri-X push +1), Moody B&W (HP5 push +2), Low Light B&W (Delta 3200), Fine Art B&W (Acros + selenium), Vintage Sepia (Tri-X + sepia) |
+| ฟิล์มใหม่ v1.4 | Landscape Slide (Velvia 100), Kodachrome Memories, Infrared Dream (Aerochrome), Redscale Sunset, Vintage '92, Lomo Cross Pop (X-Pro), Euro Street (Agfa Vista), Night Snap (Natura 1600), Tropical Warm (Pro Image), Ortho B&W Portrait, Infrared B&W Landscape, Hard Noir (Fantome Kino), Gritty B&W (Fomapan 400 push) |
+| **Grade - สไตล์หนังดัง** | Blockbuster Teal & Orange, Desert Epic, Neon Noir (2049 style), Code Green (Matrix style), Thriller Yellow-Green (Fincher style), Symmetric Pastel (Wes style), Moonlight Duotone, Sepia Heat (Mexico filter), Cold Thriller Blue, Hong Kong Neon (Wong Kar-wai style), Pink Dream (Barbie style), Purple Glitter Night (Euphoria style), 80s Retro 16mm, Post-Apocalypse Orange-Teal, IMAX B&W Epic, French Romance (Amelie style), Seoul Thriller (Parasite style), 70s Gangster Amber, Spaghetti Western |
+| **Social - เทรนด์โซเชียล** | Kodak Summer Vibes, Classic Chrome, Classic Neg, Moody Teal, Clean Girl Soft, Golden Hour Glow, Dark Academia, Cottagecore Pastel, Korean Cafe, Japanese Airy, Tokyo Night Neon, Y2K Digicam Flash, 90s Disposable Camera, Faded Matte Film, Wedding Soft Warm, Street Night Cinematic, Travel Vivid, Autumn Warm Leaves, Winter Cold Film |

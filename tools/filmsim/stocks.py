@@ -32,16 +32,19 @@ def rev(name, g=1.8, dyes="e6_kodak", **k):
                  dmax=(3.6, 3.6, 3.6), toe=k.pop("toe", 0.15), sh=k.pop("sh", 0.25), dyes=dyes, mask=0.0, **k)
 
 
-def bw(name, g=0.62, red=1.0, toe=0.14, sh=0.4, sensR=(640, 30, 22)):
-    # panchromatic: one layer; 'red' = how far the red sensitivity reaches (Tri-X / HP5 more, Acros less)
+def bw(name, g=0.62, red=1.0, toe=0.14, sh=0.4, sensR=(640, 30, 22), green=1.0, blue=1.0):
+    # panchromatic: one layer; 'red' = how far the red sensitivity reaches (Tri-X / HP5 more, Acros less,
+    # orthochromatic film none, infrared film far more)
     return Stock(name, "bw", gamma=(g, g, g), dmin=D0, dmid=DM, dmax=(2.6, 2.6, 2.6), toe=toe, sh=sh, dir=0.0,
-                 sens_mix=[[red, 1.0, 1.0]] * 3, sensR=sensR)
+                 sens_mix=[[red, green, blue]] * 3, sensR=sensR)
 
 
 # LomoChrome: the layers are sensitised to "wrong" colours (rows: cyan, magenta, yellow forming layer;
 # columns: red, green, blue light)
 PURPLE = [[1.00, 0.75, 0.15], [0.15, 0.0, 0.90], [0.05, 0.60, 0.55]]
 TURQUOISE = [[0.0, 0.25, 0.85], [0.70, 0.40, 0.70], [0.80, 0.40, 0.15]]
+# Aerochrome-style colour infrared (yellow filter): foliage -> red / magenta, reds -> yellow-green
+AEROCHROME = [[0.25, 1.0, 0.0], [1.0, 0.05, 0.0], [0.0, 0.5, 0.35]]
 
 STOCKS = [
     # ---- DaviFilm originals (0..9)
@@ -107,6 +110,29 @@ STOCKS = [
     bw("Ilford Pan F Plus 50 (B&W)", g=0.74, red=0.9, toe=0.1, sh=0.3),
     bw("Ilford XP2 Super 400 (B&W)", g=0.55, toe=0.16, sh=0.6),
     c41("Harman Phoenix 200", (0.78, 0.70, 0.58), dir=0.55, mask=0.35, dmax=(3.0, 2.8, 2.4), tsh=(-0.03, 0.0, 0.04), thi=(0.08, 0.03, -0.04)),
+    # ---- v1.4 additions (ids 52..73)
+    rev("Kodak Kodachrome 64 (slide)", dir=0.55, gam=(1.8, 1.85, 1.9), sensR=(640, 22, 18), cast=(0.02, 0.0, -0.02), tsh=(0.02, 0.0, -0.01)),
+    c41("Kodak Pro Image 100", (0.66, 0.62, 0.57), dir=0.45, sensG=(551, 30, 30), mask=0.7, tsh=(0.01, 0.01, -0.01), thi=(0.06, 0.04, -0.05)),
+    c41("Kodak Aerochrome III (infrared)", (0.64, 0.64, 0.64), dir=0.35, sens_mix=AEROCHROME, mask=0.6),
+    rev("Fujifilm Velvia 100 (slide)", g=1.9, dir=0.62, dyes="e6_fuji", sensG=(548, 23, 22), tsh=(0.01, -0.01, 0.025)),
+    fuji("Fujifilm Natura 1600", (0.48, 0.50, 0.50), dir=0.2, toe=0.22, tsh=(-0.03, 0.03, 0.02)),
+    fuji("Fujifilm Superia 200", (0.62, 0.64, 0.62), dir=0.35, sensG=(540, 27, 26), mask=0.8, tsh=(-0.03, 0.03, 0.0), thi=(0.0, 0.02, -0.01)),
+    c41("Agfa Vista 200", (0.64, 0.62, 0.60), dyes="fuji_c41", dir=0.48, sensR=(640, 22, 18), tsh=(-0.01, 0.0, 0.02), thi=(0.02, 0.01, -0.01)),
+    rev("Agfa Precisa CT 100 (slide)", dir=0.45, dyes="e6_fuji", gam=(1.75, 1.8, 1.8), tsh=(-0.01, 0.01, 0.03)),
+    bw("Agfa APX 100 (B&W)", g=0.66, red=0.9, toe=0.12, sh=0.35),
+    c41("Lomography Redscale XR 50-200", (0.62, 0.60, 0.58), dir=0.25, mask=0.6, cast=(0.30, 0.0, -0.40), tsh=(0.08, -0.04, -0.08), thi=(0.03, 0.06, -0.08)),
+    c41("LomoChrome Color '92", (0.56, 0.54, 0.50), dir=0.2, mask=0.55, toe=0.2, cast=(0.03, 0.03, -0.04), tsh=(0.01, 0.03, 0.0), thi=(0.05, 0.04, -0.05)),
+    rev("Lomography X-Pro Slide 200", dir=0.6, dyes="e6_fuji", cross=1, cast=(0.0, 0.03, -0.04), tsh=(-0.08, 0.04, 0.10), thi=(0.05, 0.10, -0.14)),
+    bw("Lomography Earl Grey 100 (B&W)", g=0.62, toe=0.16),
+    bw("Lomography Potsdam Kino 100 (B&W)", g=0.70, red=0.9, toe=0.12, sh=0.35),
+    bw("Lomography Fantome Kino 8 (B&W)", g=0.95, red=0.7, toe=0.08, sh=0.25),
+    bw("Rollei Retro 80S (B&W)", g=0.74, red=1.6, sensR=(660, 30, 25), blue=0.8, toe=0.1, sh=0.3),
+    bw("Rollei Infrared 400 (B&W)", g=0.70, red=2.5, sensR=(700, 35, 30), green=0.6, blue=0.12, toe=0.14, sh=0.35),
+    bw("Fomapan 100 Classic (B&W)", g=0.66, red=0.85, toe=0.14),
+    bw("Fomapan 400 Action (B&W)", g=0.60, red=1.1, toe=0.22, sh=0.5),
+    bw("Kentmere Pan 400 (B&W)", g=0.62, red=1.0, toe=0.2, sh=0.45),
+    bw("Ilford Ortho Plus 80 (B&W)", g=0.68, red=0.0, toe=0.12, sh=0.35),
+    bw("CineStill BwXX (B&W)", g=0.66, red=0.8),
 ]
 
 PRINTS = [

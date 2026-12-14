@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(DaviFilmOFX VERSION 1.3.0 LANGUAGES CXX)
+project(DaviFilmOFX VERSION 1.4.0 LANGUAGES CXX)
 
 # The OpenFX 1.4 support library uses dynamic exception specifications -> C++14
 set(CMAKE_CXX_STANDARD 14)

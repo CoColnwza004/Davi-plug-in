@@ -10,6 +10,7 @@
 // =============================================================================
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -40,7 +41,7 @@ enum Param {
     PRINT_PROC, PRINT_SILVER, TONING, TONE_AMT, PRINT_MIX,
     HAL_ON, HAL_AMT, HAL_RAD, HAL_THR, HAL_HUE, HAL_SAT,
     BLOOM_ON, BLOOM_AMT, BLOOM_RAD, BLOOM_THR,
-    GRAIN_ON, GRAIN_AMT, FORMAT, GRAIN_COLOR, GRAIN_SHADOW, GRAIN_SEED, GRAIN_ANIMATE,
+    GRAIN_ON, GRAIN_AMT, FORMAT, GRAIN_COLOR, GRAIN_SHADOW, GRAIN_SEED, GRAIN_ANIMATE, GRAIN_TEXTURE, GATE_WEAVE, FLICKER,
     OUT_ON, DISPLAY, CURVE, OUT_CON, MID_GREY, TOE, WHITE, OUT_SAT, HUE_PRESERVE, GAMUT,
     PARAM_COUNT
 };
@@ -80,7 +81,13 @@ struct Def {
     "LomoChrome Purple|LomoChrome Metropolis|LomoChrome Turquoise|Lomography Berlin Kino 400 (B&W)|" \
     "Lomography Lady Grey 400 (B&W)|" \
     "Ilford HP5 Plus 400 (B&W)|Ilford FP4 Plus 125 (B&W)|Ilford Delta 3200 (B&W)|Ilford Pan F Plus 50 (B&W)|" \
-    "Ilford XP2 Super 400 (B&W)|Harman Phoenix 200"
+    "Ilford XP2 Super 400 (B&W)|Harman Phoenix 200|" \
+    "Kodak Kodachrome 64 (slide)|Kodak Pro Image 100|Kodak Aerochrome III (infrared)|Fujifilm Velvia 100 (slide)|" \
+    "Fujifilm Natura 1600|Fujifilm Superia 200|Agfa Vista 200|Agfa Precisa CT 100 (slide)|Agfa APX 100 (B&W)|" \
+    "Lomography Redscale XR 50-200|LomoChrome Color '92|Lomography X-Pro Slide 200 (cross)|" \
+    "Lomography Earl Grey 100 (B&W)|Lomography Potsdam Kino 100 (B&W)|Lomography Fantome Kino 8 (B&W)|" \
+    "Rollei Retro 80S (B&W)|Rollei Infrared 400 (B&W)|Fomapan 100 Classic (B&W)|Fomapan 400 Action (B&W)|" \
+    "Kentmere Pan 400 (B&W)|Ilford Ortho Plus 80 (B&W)|CineStill BwXX (B&W)"
 #define PROCESSES "Normal|Push +1|Push +2|Push +3|Pull -1|Pull -2|Bleach Bypass (skip bleach)|" \
     "Silver Retention (ENR / CCE)|Cross Process|Flashed Negative"
 #define PRINTS "None - Display Curve (Output section)|Kodak Vision 2383|Kodak Vision Premier 2393|" \
@@ -248,6 +255,13 @@ const Def kDefs[PARAM_COUNT] = {
     {GRAIN_SHADOW, "grainShadow", "Grain Shadow Bias", 'd', 0, -1, 1, G_GRAIN, nullptr, nullptr},
     {GRAIN_SEED, "grainSeed", "Grain Seed", 'i', 0, 0, 10000, G_GRAIN, nullptr, nullptr},
     {GRAIN_ANIMATE, "grainAnimate", "Animate Grain", 'b', 1, 0, 1, G_GRAIN, nullptr, "New grain pattern on every frame."},
+    {GRAIN_TEXTURE, "grainTexture", "Grain Texture", 'd', 0, -1, 1, G_GRAIN, nullptr,
+     "0 = the stock's own grain (T-grain films smooth, cubic-grain / Lomography films clumpy).  + = coarser, "
+     "clumpier dye clouds, - = finer and smoother."},
+    {GATE_WEAVE, "gateWeave", "Gate Weave", 'd', 0, 0, 1, G_GRAIN, nullptr,
+     "Film moving in the camera / projector gate: the picture drifts a fraction of a pixel from frame to frame."},
+    {FLICKER, "flicker", "Exposure Flicker", 'd', 0, 0, 1, G_GRAIN, nullptr,
+     "Small frame-to-frame exposure changes (hand-cranked / old cameras, uneven development)."},
 
     {OUT_ON, "outOn", "Enable Output Transform", 'b', 1, 0, 1, G_OUT, nullptr,
      "On: log -> display (normal colour).  Off: the node outputs DaVinci Intermediate log."},
@@ -272,6 +286,8 @@ struct LookPreset {
     int stock, process, print, format;
     double grain, halation, bloom;
     int toning; double toningAmount;
+    // creative grade on top of the film: "param=value ..." (tone, colour separation, printer lights ...)
+    const char* grade;
 };
 // print ids: 1 2383, 2 2393, 3 3513DI, 4 3521XD, 5 2302 B&W, 6 Frontier scan, 7 Noritsu scan,
 //            8 Endura, 9 Crystal Archive, 10 Ilford paper, 11 slide projection
@@ -309,7 +325,88 @@ const LookPreset kPresets[] = {
     {"Moody B&W - Ilford HP5 Plus Push +2", 46, 2, 10, 4, 0.40, 0.25, 0.0, 0, 0},
     {"Low Light B&W - Ilford Delta 3200", 48, 0, 10, 4, 0.40, 0.25, 0.0, 0, 0},
     {"Fine Art B&W - Acros 100 II (selenium)", 34, 0, 10, 4, 0.30, 0.20, 0.0, 2, 0.40},
-    {"Vintage Sepia - Tri-X 400 (sepia)", 24, 0, 10, 4, 0.40, 0.25, 0.0, 1, 0.60},
+    {"Vintage Sepia - Tri-X 400 (sepia)", 24, 0, 10, 4, 0.40, 0.25, 0.0, 1, 0.60},    // ---- v1.4: new film stocks ------------------------------------------------------------------------
+    {"Landscape Slide - Fujifilm Velvia 100 (projection)", 55, 0, 11, 4, 0.20, 0.20, 0.0, 0, 0},
+    {"Kodachrome Memories - Kodachrome 64 (projection)", 52, 0, 11, 4, 0.25, 0.20, 0.0, 0, 0},
+    {"Infrared Dream - Aerochrome III (Noritsu scan)", 54, 0, 7, 4, 0.40, 0.30, 0.05, 0, 0},
+    {"Redscale Sunset - Lomography Redscale XR", 61, 0, 6, 4, 0.45, 0.30, 0.05, 0, 0},
+    {"Vintage '92 - LomoChrome Color '92 (Frontier scan)", 62, 0, 6, 4, 0.40, 0.30, 0.05, 0, 0},
+    {"Lomo Cross Pop - X-Pro Slide 200 in C-41", 63, 0, 6, 4, 0.40, 0.30, 0.05, 0, 0},
+    {"Euro Street - Agfa Vista 200 (Frontier scan)", 58, 0, 6, 4, 0.40, 0.30, 0.05, 0, 0},
+    {"Night Snap - Fujifilm Natura 1600 (Frontier scan)", 56, 0, 6, 4, 0.45, 0.35, 0.10, 0, 0},
+    {"Tropical Warm - Kodak Pro Image 100 (Noritsu scan)", 53, 0, 7, 4, 0.30, 0.30, 0.05, 0, 0},
+    {"Ortho B&W Portrait - Ilford Ortho Plus 80", 72, 0, 10, 4, 0.30, 0.20, 0.0, 0, 0},
+    {"Infrared B&W Landscape - Rollei Infrared 400", 68, 0, 10, 4, 0.45, 0.35, 0.10, 0, 0},
+    {"Hard Noir - Lomography Fantome Kino 8", 66, 0, 10, 4, 0.35, 0.20, 0.0, 0, 0},
+    {"Gritty B&W - Fomapan 400 Push +1", 70, 1, 10, 4, 0.45, 0.25, 0.0, 0, 0},
+    // ---- v1.4: colour grades in the style of popular films (film + creative grade) ------------------------
+    {"Grade - Blockbuster Teal & Orange", 13, 0, 1, 3, 0.30, 0.35, 0.05, 0, 0,
+     "shHue=195 shAmt=0.35 hiHue=35 hiAmt=0.25 sepYH=-4 sepYS=0.1 sepCS=0.15 sepBH=-8 sepGS=-0.25 printerBlue=1"},
+    {"Grade - Desert Epic (warm sand, muted sky)", 11, 0, 1, 5, 0.30, 0.30, 0.05, 0, 0,
+     "hiHue=40 hiAmt=0.3 shHue=30 shAmt=0.15 sepBS=-0.35 sepGS=-0.4 toneSat=0.9 printerRed=2 printerBlue=-3"},
+    {"Grade - Neon Noir (amber haze, 2049 style)", 13, 0, 1, 3, 0.30, 0.40, 0.15, 0, 0,
+     "hiHue=32 hiAmt=0.45 shHue=20 shAmt=0.2 sepBH=10 sepBS=-0.3 fade=0.1 toneSat=0.9"},
+    {"Grade - Code Green (Matrix style)", 13, 0, 1, 3, 0.35, 0.30, 0.0, 0, 0,
+     "shHue=120 shAmt=0.35 midHue=110 midAmt=0.2 hiHue=90 hiAmt=0.15 toneSat=0.8 printerGreen=4"},
+    {"Grade - Thriller Yellow-Green (Fincher style)", 11, 7, 2, 3, 0.30, 0.25, 0.0, 0, 0,
+     "shHue=160 shAmt=0.2 hiHue=70 hiAmt=0.25 toneSat=0.75 sepYH=6 printBlack=0.3"},
+    {"Grade - Symmetric Pastel (Wes style)", 16, 0, 1, 3, 0.25, 0.25, 0.0, 0, 0,
+     "hiHue=45 hiAmt=0.2 midHue=20 midAmt=0.1 sepRS=0.1 sepYS=0.2 sepBS=-0.2 sepCH=-8 fade=0.15 printContrast=0.9"},
+    {"Grade - Moonlight Duotone (cyan-magenta)", 13, 0, 1, 3, 0.35, 0.35, 0.05, 0, 0,
+     "shHue=190 shAmt=0.4 hiHue=320 hiAmt=0.2 sepMS=0.2 sepCS=0.2 toneSat=1.1"},
+    {"Grade - Sepia Heat (Mexico filter)", 11, 0, 1, 3, 0.35, 0.30, 0.05, 0, 0,
+     "hiHue=45 hiAmt=0.55 midHue=40 midAmt=0.35 shHue=35 shAmt=0.25 toneSat=0.85 printerBlue=-6"},
+    {"Grade - Cold Thriller Blue", 13, 0, 1, 3, 0.35, 0.30, 0.0, 0, 0,
+     "shHue=210 shAmt=0.4 hiHue=200 hiAmt=0.2 toneSat=0.7 printerBlue=4 printerRed=-2"},
+    {"Grade - Hong Kong Neon (green-red, Wong Kar-wai style)", 35, 1, 6, 3, 0.40, 0.45, 0.15, 0, 0,
+     "shHue=150 shAmt=0.3 hiHue=15 hiAmt=0.2 sepRS=0.2 sepGH=-10 sepGS=0.2"},
+    {"Grade - Pink Dream (Barbie style)", 19, 0, 7, 4, 0.20, 0.25, 0.05, 0, 0,
+     "midHue=330 midAmt=0.2 hiHue=340 hiAmt=0.2 sepMS=0.4 sepRH=-8 sepRS=0.2 vibrance=0.3"},
+    {"Grade - Purple Glitter Night (Euphoria style)", 35, 0, 7, 4, 0.35, 0.45, 0.20, 0, 0,
+     "shHue=270 shAmt=0.4 hiHue=300 hiAmt=0.25 sepMS=0.3 sepBH=15 vibrance=0.2"},
+    {"Grade - 80s Retro (Stranger style 16mm)", 20, 0, 1, 1, 0.40, 0.35, 0.10, 0, 0,
+     "shHue=230 shAmt=0.25 hiHue=20 hiAmt=0.25 sepRS=0.2 fade=0.1"},
+    {"Grade - Post-Apocalypse Orange-Teal (high contrast)", 11, 0, 2, 3, 0.30, 0.30, 0.05, 0, 0,
+     "shHue=190 shAmt=0.45 hiHue=30 hiAmt=0.45 toneSat=1.25 printContrast=1.1"},
+    {"Grade - IMAX Black & White Epic", 15, 0, 5, 6, 0.30, 0.25, 0.0, 0, 0, "printContrast=1.05"},
+    {"Grade - French Romance (green-red, Amelie style)", 20, 0, 1, 3, 0.35, 0.30, 0.05, 0, 0,
+     "shHue=100 shAmt=0.25 hiHue=45 hiAmt=0.3 sepRS=0.3 sepGH=-12 sepGS=0.25 sepBS=-0.4"},
+    {"Grade - Seoul Thriller (cool green, Parasite style)", 26, 0, 3, 3, 0.30, 0.25, 0.0, 0, 0,
+     "shHue=160 shAmt=0.25 hiHue=80 hiAmt=0.1 toneSat=0.85"},
+    {"Grade - 70s Gangster Amber (Godfather style)", 13, 1, 1, 3, 0.40, 0.30, 0.05, 0, 0,
+     "hiHue=40 hiAmt=0.4 midHue=35 midAmt=0.25 shHue=30 shAmt=0.2 printBlack=0.4 toneSat=0.85 printerBlue=-5"},
+    {"Grade - Spaghetti Western", 11, 1, 1, 1, 0.40, 0.30, 0.05, 0, 0,
+     "hiHue=38 hiAmt=0.35 sepBS=-0.3 printContrast=1.1 fade=0.05"},
+    // ---- v1.4: popular social media grades ------------------------------------------------------------
+    {"Social - Kodak Summer Vibes", 17, 0, 7, 4, 0.30, 0.30, 0.05, 0, 0, "hiHue=40 hiAmt=0.15 vibrance=0.15 printExposure=0.3"},
+    {"Social - Classic Chrome (muted)", 28, 0, 6, 4, 0.30, 0.25, 0.0, 0, 0,
+     "toneSat=0.75 sepRS=-0.1 sepBH=-6 sepCS=-0.1 shHue=200 shAmt=0.1 printBlack=0.2"},
+    {"Social - Classic Neg (Fuji style)", 30, 0, 6, 4, 0.35, 0.30, 0.0, 0, 0,
+     "shHue=170 shAmt=0.2 hiHue=40 hiAmt=0.15 sepRS=0.1 sepGH=8 printContrast=1.08"},
+    {"Social - Moody Teal (faded)", 18, 0, 7, 4, 0.35, 0.30, 0.0, 0, 0,
+     "shHue=195 shAmt=0.3 fade=0.25 toneSat=0.8 sepGS=-0.4 sepBH=-6 printExposure=-0.3"},
+    {"Social - Clean Girl Soft", 16, 0, 7, 4, 0.20, 0.25, 0.05, 0, 0,
+     "printExposure=0.35 fade=0.1 toneSat=0.9 hiHue=30 hiAmt=0.1 sepYS=-0.1 printContrast=0.9"},
+    {"Social - Golden Hour Glow", 20, 0, 6, 4, 0.30, 0.40, 0.25, 0, 0, "hiHue=38 hiAmt=0.35 midHue=30 midAmt=0.15 vibrance=0.1"},
+    {"Social - Dark Academia (brown vintage)", 22, 0, 8, 4, 0.40, 0.30, 0.0, 0, 0,
+     "hiHue=35 hiAmt=0.3 shHue=25 shAmt=0.2 toneSat=0.7 fade=0.12 sepGS=-0.4 sepBS=-0.4"},
+    {"Social - Cottagecore Pastel", 29, 0, 6, 4, 0.30, 0.30, 0.05, 0, 0,
+     "printExposure=0.3 fade=0.15 sepGH=6 sepGS=-0.15 hiHue=50 hiAmt=0.15 toneSat=0.9"},
+    {"Social - Korean Cafe (airy bright)", 29, 0, 7, 4, 0.25, 0.25, 0.05, 0, 0,
+     "printExposure=0.45 printContrast=0.85 toneSat=0.85 shHue=190 shAmt=0.1 hiHue=40 hiAmt=0.1"},
+    {"Social - Japanese Airy (overexposed film)", 31, 0, 6, 4, 0.30, 0.25, 0.05, 0, 0,
+     "printExposure=0.6 printContrast=0.85 sepGH=10 sepCS=0.1 shHue=180 shAmt=0.15 fade=0.1"},
+    {"Social - Tokyo Night Neon", 35, 0, 6, 4, 0.35, 0.45, 0.20, 0, 0, "shHue=210 shAmt=0.3 sepMS=0.2 sepCS=0.2 vibrance=0.2"},
+    {"Social - Y2K Digicam Flash", 0, 0, 7, 4, 0.10, 0.10, 0.0, 0, 0,
+     "hiHue=210 hiAmt=0.1 shHue=220 shAmt=0.2 printContrast=1.15 vibrance=0.2"},
+    {"Social - 90s Disposable Camera", 31, 1, 6, 4, 0.45, 0.35, 0.05, 0, 0,
+     "sepGH=8 shHue=160 shAmt=0.2 hiHue=45 hiAmt=0.15 printContrast=1.1 fade=0.05"},
+    {"Social - Faded Matte Film", 17, 0, 7, 4, 0.30, 0.25, 0.0, 0, 0, "fade=0.35 toneSat=0.85 shHue=200 shAmt=0.15"},
+    {"Social - Wedding Soft Warm", 16, 0, 8, 4, 0.20, 0.25, 0.05, 0, 0, "hiHue=35 hiAmt=0.15 printContrast=0.92 sepYS=-0.05 vibrance=0.05"},
+    {"Social - Street Night Cinematic", 13, 0, 7, 4, 0.35, 0.35, 0.10, 0, 0, "shHue=190 shAmt=0.35 hiHue=30 hiAmt=0.2 sepGS=-0.3 sepYS=0.1"},
+    {"Social - Travel Vivid", 19, 0, 7, 4, 0.20, 0.25, 0.0, 0, 0, "vibrance=0.25 sepBS=0.15 sepCS=0.15 sepGS=0.1 printContrast=1.05"},
+    {"Social - Autumn Warm Leaves", 20, 0, 6, 4, 0.35, 0.30, 0.05, 0, 0, "sepGH=-12 sepGS=-0.2 sepYS=0.2 sepRS=0.15 hiHue=35 hiAmt=0.2"},
+    {"Social - Winter Cold Film", 30, 0, 6, 4, 0.35, 0.25, 0.0, 0, 0, "shHue=210 shAmt=0.3 hiHue=200 hiAmt=0.1 toneSat=0.8 printerBlue=3"},
 };
 const int kPresetCount = (int)(sizeof(kPresets) / sizeof(kPresets[0]));
 
@@ -497,16 +594,33 @@ public:
         const int fmt = (int)v[FORMAT];
         const OfxRectD rod = srcClip_->getRegionOfDefinition(args.time);
         const float widthPx = std::max(1.0f, (float)((rod.x2 - rod.x1) * args.renderScale.x));
+        // grain / halation character of the stock (also with the Film section off: neutral values)
+        const DFStockFx fx = on(FILM_ON) ? df_stock_fx(stock) : df_mkfx(0.45f, 1.0f, 0.0f, 1.0f, 0.0f);
         P.halOn = on(HAL_ON) && f(HAL_AMT) > 0.0f && neg.halation > 0.0f && !card;
         P.halAmt = f(HAL_AMT) * neg.halation;
-        P.halRad = f(HAL_RAD) * df_format_halation_scale(fmt);
-        P.halThr = f(HAL_THR); P.halHue = f(HAL_HUE); P.halSat = mono ? 0.0f : f(HAL_SAT);
+        P.halRad = f(HAL_RAD) * df_format_halation_scale(fmt) * fx.rad;
+        P.halThr = f(HAL_THR); P.halHue = f(HAL_HUE) + fx.hue; P.halSat = mono ? 0.0f : f(HAL_SAT);
+        P.halCore = fx.core;
         P.bloomOn = on(BLOOM_ON) && f(BLOOM_AMT) > 0.0f && !card;
         P.bloomAmt = f(BLOOM_AMT); P.bloomRad = f(BLOOM_RAD); P.bloomThr = f(BLOOM_THR);
         P.grainOn = on(GRAIN_ON);
         P.grainAmt = f(GRAIN_AMT) * neg.grain * df_format_grain_gain(fmt);
         P.grainSize = df_format_grain_px(fmt, neg.grainUm, widthPx);
-        P.grainChroma = mono ? 0.0f : f(GRAIN_COLOR); P.grainShadow = f(GRAIN_SHADOW);
+        P.grainChroma = mono ? 0.0f : std::min(f(GRAIN_COLOR) * fx.chroma, 1.0f); P.grainShadow = f(GRAIN_SHADOW);
+        {
+            // colour film: the blue-sensitive (top, fastest) layer has the coarsest grain, green the finest
+            const float r = fx.rough + 0.45f * f(GRAIN_TEXTURE);
+            P.grainRough = mono ? df_f3(r) : make_float3(r, r - 0.08f, r + 0.15f);
+        }
+        {
+            // gate weave + flicker: smooth drift (incommensurate sines) + a little frame-to-frame jitter
+            const double t = args.time;
+            auto jit = [](double tt, unsigned k) { return (float)(df_hash_u((unsigned)(int)std::floor(tt) * 2654435761u + k) & 0xFFFFu) / 32767.5f - 1.0f; };
+            const float A = f(GATE_WEAVE) * 0.0009f * widthPx;
+            P.weaveX = A * (0.5f * (float)std::sin(0.73 * t + 1.3) + 0.3f * (float)std::sin(1.91 * t + 4.1) + 0.2f * jit(t, 11u));
+            P.weaveY = 0.6f * A * (0.5f * (float)std::sin(0.57 * t + 2.2) + 0.3f * (float)std::sin(2.37 * t + 0.7) + 0.2f * jit(t, 23u));
+            P.flicker = f(FLICKER) * 0.06f * DF_DI_STOP * (0.6f * jit(t, 37u) + 0.4f * (float)std::sin(1.3 * t));
+        }
         int seed = (int)v[GRAIN_SEED];
         if (on(GRAIN_ANIMATE)) seed = (int)(((unsigned)seed + (unsigned)((int)std::floor(args.time) * 7919)) % 1000003u);
         P.seed = seed;
@@ -546,6 +660,28 @@ private:
         setC("filmFormat", L.format); setB("grainOn", true); setD("grainAmount", L.grain);
         setB("halOn", true); setD("halAmount", L.halation);
         setB("bloomOn", L.bloom > 0); setD("bloomAmount", L.bloom);
+        // creative grade: reset the tone + colour separation sections (exposure, white balance and contrast
+        // of the shot stay), then apply the preset's own values
+        for (const Def& d : kDefs)
+            if ((d.id >= SH_HUE && d.id <= DENSITY) || (d.id >= S_RH && d.id <= GLOBAL_SAT)) setD(d.name, d.def);
+        setB("toneOn", true); setB("sepOn", true);
+        for (const char* g = L.grade; g && *g;) {
+            while (*g == ' ') g++;
+            const char* eq = std::strchr(g, '=');
+            if (!eq) break;
+            const std::string key(g, eq - g);
+            char* end = nullptr;
+            const double x = std::strtod(eq + 1, &end);
+            if (end == eq + 1) break;
+            g = end;
+            for (const Def& d : kDefs) {
+                if (key != d.name) continue;
+                if (d.type == 'd') setD(d.name, x);
+                else if (d.type == 'b') setB(d.name, x > 0.5);
+                else if (d.type == 'c') setC(d.name, (int)x);
+                else fetchIntParam(d.name)->setValue((int)x);
+            }
+        }
     }
 
     void applyRole(int r) {

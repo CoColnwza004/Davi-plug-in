@@ -63,7 +63,7 @@ typedef struct {
     int dyes;          // dye set id
     int crossed;       // slide film developed as a negative
     float mask, enc, silver, flash, toe, sh, dir;
-    float3 gamma, dmin, dmid, dmax, Dg0, Dg, Abase, tsh, thi;
+    float3 gamma, dmin, dmid, dmax, Dg0, Dg, Abase, tsh, thi, cast;
     DFMat3 M, P, Ainv;
 } DFFilm;
 
@@ -95,7 +95,7 @@ __DEVICE__ DFFilm df_fs_prepare(int id, int proc, float amt, float contrast) {
     f.M = df_fs_s9(id, 9);
     f.gamma = df_fs_s3(id, 18); f.dmin = df_fs_s3(id, 21); f.dmid = df_fs_s3(id, 24); f.dmax = df_fs_s3(id, 27);
     f.P = df_fs_s9(id, 30);
-    f.tsh = df_fs_s3(id, 63); f.thi = df_fs_s3(id, 66);
+    f.tsh = df_fs_s3(id, 63); f.thi = df_fs_s3(id, 66); f.cast = df_fs_s3(id, 69);
     f.flash = 0.0f;
     float n = 0.0f;
     if (proc == 1) n = 1.0f;
@@ -142,7 +142,7 @@ __DEVICE__ float3 df_fs_develop(DFFilm f, float3 lin, float sat, float warmth, i
     float3 D = df_fs_curve(f, x);
     float xm = (x.x + x.y + x.z) / 3.0f;            // the stock's own shadow / highlight colour
     float ws = 1.0f - df_smooth(-1.2f, 0.0f, xm), wh = df_smooth(0.0f, 1.2f, xm);
-    D = D + (f.tsh * ws + f.thi * wh) * (f.kind == DF_FS_REV ? -1.0f : 1.0f);
+    D = D + (f.tsh * ws + f.thi * wh + f.cast) * (f.kind == DF_FS_REV ? -1.0f : 1.0f);
     float3 g = f.kind == DF_FS_REV ? f.gamma * -1.0f : f.gamma;
     float3 n = (D - f.Dg0) / g;
     n = n + (n - df_mul(f.P, n)) * f.dir;           // inter-image effect: colour differences grow, greys stay

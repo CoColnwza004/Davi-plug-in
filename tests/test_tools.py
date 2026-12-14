@@ -346,8 +346,8 @@ check(dark_vs_mid(gp) > dark_vs_mid(gn), "Grain Shadow Bias +1 puts more grain i
 # =============================================================================
 section("B12 Film library: negatives, development, print, film format, presets, node roles")
 # =============================================================================
-STOCK_N, PRINT_N, PROC_N = 52, 12, 10
-BW_STOCKS = {9, 15, 24, 25, 34, 44, 45, 46, 47, 48, 49, 50}
+STOCK_N, PRINT_N, PROC_N = 74, 12, 10
+BW_STOCKS = {9, 15, 24, 25, 34, 44, 45, 46, 47, 48, 49, 50, 60, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73}
 neg = {k: aio(CHART, stock=k, **CLEAN) for k in range(STOCK_N)}
 ok_finite = all(np.isfinite(v).all() and v.min() >= 0 and v.max() <= 1 for v in neg.values())
 check(ok_finite, f"all {STOCK_N} negative stocks render valid display values")
@@ -433,18 +433,20 @@ def edits(src, edit, **kw):
     vals = {l.split()[1]: float(l.split()[2]) for l in r.stdout.splitlines() if l.startswith("PARAM ")}
     return ti.read_pfm(out).astype(np.float64), vals
 code = open(os.path.join(HERE, "..", "ofx", "src", "DaviFilmAllInOne.cpp")).read()
-table = re.findall(r'^\s*\{"([^"]+)", (\d+), (\d+), (\d+), (\d+), ([\d.]+), ([\d.]+), ([\d.]+), (\d+), ([\d.]+)\},', code, re.M)
-check(len(table) >= 30, f"{len(table) - 1} look presets defined")
+table = re.findall(r'^\s*\{"([^"]+)", (\d+), (\d+), (\d+), (\d+), ([\d.]+), ([\d.]+), ([\d.]+), (\d+), ([\d.]+)(?:,\s*"([^"]*)")?\},', code, re.M)
+check(len(table) >= 80, f"{len(table) - 1} look presets defined")
 bad, looks = [], []
 for i, row in enumerate(table):
     if i == 0: continue
     img, vals = edits(CHART, {"lookPreset": i})
     want = dict(stock=int(row[1]), process=int(row[2]), print=int(row[3]), filmFormat=int(row[4]), grainAmount=float(row[5]),
                 halAmount=float(row[6]), bloomAmount=float(row[7]), toning=int(row[8]), filmOn=1, outOn=1, grainOn=1)
+    want.update({k: float(x) for k, x in re.findall(r"(\w+)=(-?[\d.]+)", row[10])})     # the creative grade
+    if not row[10]: want.update(shAmt=0, hiAmt=0, fade=0, toneSat=1)                    # film-only preset: neutral grade
     wrong = [k for k, v in want.items() if abs(vals.get(k, -99) - v) > 1e-6]
     if wrong or not np.isfinite(img).all() or img.min() < 0 or img.max() > 1: bad.append((row[0], wrong))
     looks.append(img)
-check(not bad, f"every look preset sets its negative / process / print / format / grain / halation and renders ({bad[:3]})")
+check(not bad, f"every look preset sets its negative / process / print / format / grain / halation / creative grade and renders ({bad[:3]})")
 dup = [(i + 1, j + 1) for i in range(len(looks)) for j in range(i) if np.abs(looks[i] - looks[j]).mean() < 0.003]
 check(not dup, f"every look preset looks different ({dup[:4]})")
 img, vals = edits(CHART, {"lookPreset": 0}, stock=5, print=3)

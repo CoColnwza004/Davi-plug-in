@@ -862,7 +862,7 @@ __DEVICE__ float3 df_camera_to_lin_dwg(float3 rgb, int cam) {
 //  grading - they are not measured from manufacturer data, and DaviFilm is not
 //  affiliated with any film maker.  Ids 0..9 are the original DaviFilm stocks.
 // ---------------------------------------------------------------------------
-#define DF_NEG_COUNT 52
+#define DF_NEG_COUNT 74
 
 __DEVICE__ DFMat3 df_xt(float k) {   // dye crosstalk: k > 0 softer colour, k < 0 more separation
     return df_m3(1.0f - 2.0f * k, k, k, k, 1.0f - 2.0f * k, k, k, k, 1.0f - 2.0f * k);
@@ -977,7 +977,88 @@ __DEVICE__ DFStock df_neg_stock(int id) {
     if (id == 50) return df_mkbw(0.96f, 0.50f, 0.60f, 0.70f, 6.5f, 0.8f);                                                   // XP2 Super 400
     if (id == 51) return df_mkc(make_float3(1.18f, 1.12f, 1.06f), make_float3(0.08f, 0.0f, -0.06f), 0.25f, 0.35f, -0.02f, 1.15f, 0.35f,
                                 make_float3(-0.06f, 0.0f, 0.06f), make_float3(0.12f, 0.04f, -0.08f), 1.35f, 11.0f, 2.6f, 0.0f);  // Harman Phoenix 200
+    // ---- v1.4 additions ----------------------------------------------------------------
+    if (id == 52) return df_mkc(make_float3(1.20f, 1.17f, 1.15f), make_float3(0.04f, 0.0f, -0.02f), 0.22f, 0.30f, -0.06f, 1.30f, 0.45f,
+                                make_float3(0.03f, 0.0f, -0.02f), make_float3(0.02f, 0.01f, -0.01f), 0.35f, 4.0f, 0.7f, 1.0f);   // Kodachrome 64
+    if (id == 53) return df_mkc(make_float3(1.03f, 1.01f, 0.96f), make_float3(0.06f, 0.03f, -0.05f), 0.38f, 0.50f, 0.02f, 1.15f, 0.28f,
+                                make_float3(0.01f, 0.01f, -0.01f), make_float3(0.08f, 0.05f, -0.06f), 0.50f, 5.5f, 1.0f, 0.0f);   // Pro Image 100
+    if (id == 54) {                     // Aerochrome-style infrared: foliage turns red / magenta
+        DFStock s = df_mkc(make_float3(1.08f, 1.08f, 1.08f), make_float3(0.02f, 0.0f, 0.0f), 0.32f, 0.45f, 0.0f, 1.25f, 0.30f,
+                           make_float3(0.0f, 0.0f, 0.03f), make_float3(0.02f, 0.02f, 0.0f), 0.80f, 7.5f, 1.2f, 0.0f);
+        s.xtalk = df_m3(0.30f, 0.70f, 0.0f, 0.80f, 0.10f, 0.10f, 0.0f, 0.35f, 0.65f);
+        return s;
+    }
+    if (id == 55) return df_mkc(make_float3(1.22f, 1.22f, 1.24f), make_float3(0.0f, -0.01f, 0.02f), 0.22f, 0.30f, -0.07f, 1.38f, 0.48f,
+                                make_float3(0.01f, -0.03f, 0.06f), make_float3(0.0f, 0.0f, 0.0f), 0.32f, 4.2f, 0.7f, 1.0f);      // Velvia 100
+    if (id == 56) return df_mkc(make_float3(0.93f, 0.95f, 0.95f), make_float3(-0.01f, 0.03f, 0.02f), 0.55f, 0.65f, 0.07f, 0.90f, 0.15f,
+                                make_float3(-0.04f, 0.05f, 0.04f), make_float3(0.02f, 0.03f, -0.01f), 1.50f, 11.5f, 1.0f, 0.0f); // Natura 1600
+    if (id == 57) return df_mkc(make_float3(1.00f, 1.02f, 1.00f), make_float3(0.0f, 0.04f, 0.01f), 0.42f, 0.55f, 0.04f, 1.06f, 0.24f,
+                                make_float3(-0.05f, 0.05f, 0.03f), make_float3(0.03f, 0.03f, -0.02f), 0.75f, 7.0f, 1.0f, 0.0f);  // Superia 200
+    if (id == 58) return df_mkc(make_float3(1.05f, 1.02f, 1.00f), make_float3(0.03f, 0.0f, 0.0f), 0.40f, 0.52f, -0.01f, 1.20f, 0.30f,
+                                make_float3(-0.03f, 0.01f, 0.05f), make_float3(0.04f, 0.02f, -0.02f), 0.80f, 7.5f, 1.0f, 0.0f);  // Agfa Vista 200
+    if (id == 59) return df_mkc(make_float3(1.15f, 1.16f, 1.14f), make_float3(0.0f, 0.01f, 0.03f), 0.24f, 0.32f, -0.04f, 1.18f, 0.38f,
+                                make_float3(-0.02f, 0.01f, 0.05f), make_float3(0.0f, 0.0f, 0.01f), 0.38f, 4.8f, 0.7f, 1.0f);    // Agfa Precisa CT 100
+    if (id == 60) return df_mkbw(1.10f, 0.34f, 0.44f, 0.50f, 5.5f, 0.8f);                                                   // Agfa APX 100
+    if (id == 61) return df_mkc(make_float3(0.95f, 1.00f, 1.10f), make_float3(0.35f, -0.05f, -0.60f), 0.40f, 0.50f, 0.15f, 1.10f, 0.30f,
+                                make_float3(0.15f, -0.05f, -0.15f), make_float3(0.12f, 0.10f, -0.20f), 0.90f, 8.0f, 1.0f, 0.0f); // Redscale XR 50-200
+    if (id == 62) return df_mkc(make_float3(0.92f, 0.90f, 0.86f), make_float3(0.05f, 0.04f, -0.06f), 0.55f, 0.70f, 0.08f, 0.88f, 0.15f,
+                                make_float3(0.02f, 0.03f, -0.01f), make_float3(0.06f, 0.05f, -0.06f), 1.00f, 8.5f, 1.0f, 0.0f);  // LomoChrome Color '92
+    if (id == 63) return df_mkc(make_float3(1.20f, 1.18f, 1.00f), make_float3(0.02f, 0.06f, -0.12f), 0.20f, 0.35f, -0.06f, 1.35f, 0.40f,
+                                make_float3(-0.06f, 0.04f, 0.12f), make_float3(0.06f, 0.08f, -0.10f), 0.75f, 7.5f, 1.0f, 0.0f);  // X-Pro Slide 200 (cross)
+    if (id == 64) return df_mkbw(1.02f, 0.40f, 0.50f, 0.60f, 6.0f, 0.8f);                                                   // Earl Grey 100
+    if (id == 65) return df_mkbw(1.12f, 0.32f, 0.42f, 0.50f, 5.5f, 0.8f);                                                   // Potsdam Kino 100
+    if (id == 66) return df_mkbw(1.45f, 0.20f, 0.30f, 0.45f, 5.0f, 0.8f);                                                   // Fantome Kino 8
+    if (id == 67) return df_mkbw(1.18f, 0.30f, 0.40f, 0.40f, 4.5f, 0.8f);                                                   // Rollei Retro 80S
+    if (id == 68) return df_mkbw(1.15f, 0.30f, 0.40f, 0.90f, 8.5f, 1.2f);                                                   // Rollei Infrared 400
+    if (id == 69) return df_mkbw(1.05f, 0.40f, 0.48f, 0.55f, 6.0f, 0.8f);                                                   // Fomapan 100
+    if (id == 70) return df_mkbw(1.00f, 0.45f, 0.52f, 1.25f, 10.0f, 0.8f);                                                  // Fomapan 400
+    if (id == 71) return df_mkbw(1.02f, 0.42f, 0.50f, 1.15f, 9.5f, 0.8f);                                                   // Kentmere Pan 400
+    if (id == 72) return df_mkbw(1.10f, 0.32f, 0.42f, 0.45f, 5.0f, 0.8f);                                                   // Ilford Ortho Plus 80
+    if (id == 73) return df_mkbw(1.12f, 0.36f, 0.46f, 1.30f, 9.0f, 1.6f);                                                   // CineStill BwXX
     return df_stock(DF_STOCK_NEUTRAL);
+}
+
+// ---------------------------------------------------------------------------
+//  Grain + halation character of each stock (used with either colour science)
+//    rough   0 = fine, smooth T-grain ... 1 = coarse, clumpy cubic grain
+//    chroma  colour-grain multiplier (dye clouds; 0 for B&W)
+//    hue     halation hue offset (deg): - = deeper red (no anti-halation layer), + = more orange
+//    rad     halation spread multiplier
+//    core    share of the bright, tight halation core (warmer) vs the soft red tail
+// ---------------------------------------------------------------------------
+typedef struct { float rough, chroma, hue, rad, core; } DFStockFx;
+__DEVICE__ DFStockFx df_mkfx(float rough, float chroma, float hue, float rad, float core) {
+    DFStockFx x; x.rough = rough; x.chroma = chroma; x.hue = hue; x.rad = rad; x.core = core; return x;
+}
+__DEVICE__ DFStockFx df_stock_fx(int id) {
+    // B&W: T-grain (T-Max, Delta, Acros, Pan F, XP2, Ortho, Retro) is smooth; cubic grain clumps
+    if (id == 9 || id == 15 || id == 73) return df_mkfx(0.65f, 0.0f, 0.0f, id == 73 ? 1.35f : 1.0f, id == 73 ? 0.55f : 0.3f);
+    if (id == 24 || id == 46 || id == 68 || id == 71) return df_mkfx(0.72f, 0.0f, 0.0f, 1.0f, 0.3f);
+    if (id == 25 || id == 34 || id == 49 || id == 50 || id == 67 || id == 72) return df_mkfx(0.18f, 0.0f, 0.0f, 0.9f, 0.25f);
+    if (id == 48) return df_mkfx(0.78f, 0.0f, 0.0f, 1.0f, 0.3f);                       // Delta 3200
+    if (id == 70) return df_mkfx(0.82f, 0.0f, 0.0f, 1.0f, 0.3f);                       // Fomapan 400
+    if (id == 44 || id == 45 || id == 64 || id == 65 || id == 66 || id == 60 || id == 69)
+        return df_mkfx(id == 66 ? 0.35f : 0.5f, 0.0f, 0.0f, 1.0f, 0.3f);
+    // slides: fine, low colour grain, tight halation
+    if (id == 5 || id == 14 || id == 23 || id == 32 || id == 33 || id == 52 || id == 55 || id == 59)
+        return df_mkfx(0.28f, 0.6f, 10.0f, 0.8f, 0.25f);
+    // Kodak Vision3: very fine; 500T a little coarser
+    if (id == 10) return df_mkfx(0.20f, 0.8f, 0.0f, 1.0f, 0.30f);
+    if (id == 11 || id == 12 || id == 1) return df_mkfx(0.30f, 0.9f, 0.0f, 1.0f, 0.32f);
+    if (id == 13 || id == 2) return df_mkfx(0.45f, 1.0f, -2.0f, 1.05f, 0.35f);
+    // CineStill: no anti-halation layer -> deep red, wide glow with a hot core
+    if (id == 35 || id == 36 || id == 37) return df_mkfx(0.50f, 1.05f, -10.0f, 1.35f, 0.55f);
+    if (id == 51) return df_mkfx(0.75f, 1.5f, -6.0f, 1.25f, 0.50f);                    // Harman Phoenix
+    // Kodak stills
+    if (id >= 16 && id <= 18) return df_mkfx(0.35f, 0.8f, 6.0f, 1.0f, 0.30f);          // Portra
+    if (id == 19) return df_mkfx(0.25f, 0.7f, 4.0f, 1.0f, 0.30f);                      // Ektar
+    if ((id >= 20 && id <= 22) || id == 53 || id == 4) return df_mkfx(0.55f, 1.1f, 8.0f, 1.0f, 0.35f);
+    // Fujifilm negatives (Natura 1600 grainier)
+    if (id == 56) return df_mkfx(0.70f, 1.2f, 2.0f, 1.0f, 0.35f);
+    if ((id >= 26 && id <= 31) || id == 57 || id == 6) return df_mkfx(0.40f, 0.9f, 2.0f, 1.0f, 0.32f);
+    // Lomography / experimental: clumpy, colourful grain
+    if ((id >= 38 && id <= 43) || (id >= 61 && id <= 63) || id == 54 || id == 58) return df_mkfx(0.65f, 1.35f, 4.0f, 1.05f, 0.38f);
+    return df_mkfx(0.45f, 1.0f, 0.0f, 1.0f, 0.35f);
 }
 
 // ---------------------------------------------------------------------------
