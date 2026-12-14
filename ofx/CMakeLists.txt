@@ -86,18 +86,6 @@ if(DF_BUILD_BENCH)
   target_link_libraries(engine_bench PRIVATE Threads::Threads)
   set_target_properties(engine_bench PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bench
                                                 RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/bench)
-  # the same benchmark with the other exp / log / pow (see dctl_compat.h), for comparison
-  add_executable(engine_bench_altmath ${CMAKE_CURRENT_SOURCE_DIR}/../tests/engine_bench.cpp)
-  target_include_directories(engine_bench_altmath PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${DCTL_DIR})
-  target_compile_options(engine_bench_altmath PRIVATE ${DF_OPT_FLAGS})
-  if(MSVC)
-    target_compile_definitions(engine_bench_altmath PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX DF_FAST_MATH=0)
-  else()
-    target_compile_definitions(engine_bench_altmath PRIVATE DF_FAST_MATH=1)
-  endif()
-  target_link_libraries(engine_bench_altmath PRIVATE Threads::Threads)
-  set_target_properties(engine_bench_altmath PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bench
-                                                        RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/bench)
 endif()
 
 # ---- OFX bundle layout: DaviFilm.ofx.bundle/Contents/<arch>/DaviFilm.ofx ---------

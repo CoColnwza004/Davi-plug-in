@@ -25,10 +25,7 @@ jobs:
           cmake -S ofx -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDF_BUILD_BENCH=ON
           cmake --build build
       - name: Engine speed (ms per frame)
-        run: |
-          build/bench/engine_bench 10
-          echo "--- same, DaviFilm exp / log / pow (the Windows build's):"
-          build/bench/engine_bench_altmath 10
+        run: build/bench/engine_bench 10
       - name: Build OFX test host
         run: tests/ofxhost/build_host.sh build/_deps/openfx-src build/testhost
       - name: Thread pool stress test (many frames rendering at once)
@@ -110,10 +107,7 @@ jobs:
           cmake --build build --config Release
           dir build\bundle\DaviFilm.ofx.bundle\Contents\Win64
       - name: Engine speed (ms per frame, MSVC build)
-        run: |
-          build\bench\engine_bench.exe 10
-          echo "--- same, C runtime exp / log / pow:"
-          build\bench\engine_bench_altmath.exe 10
+        run: build\bench\engine_bench.exe 10
       - name: Test the Windows installer
         shell: cmd
         run: |
