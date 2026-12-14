@@ -18,6 +18,7 @@
 
 #include "dctl_compat.h"
 #include "DaviFilm_Core.h"
+#include "DaviFilm_Film.h"
 #include "df_engine.h"
 #include "DaviFilmOFX.h"
 
@@ -34,9 +35,9 @@ enum Param {
     SEP_ON, S_RH, S_RS, S_RL, S_YH, S_YS, S_YL, S_GH, S_GS, S_GL, S_CH, S_CS, S_CL,
     S_BH, S_BS, S_BL, S_MH, S_MS, S_ML, GLOBAL_SAT,
     TONE_ON, SH_HUE, SH_AMT, MID_HUE, MID_AMT, HI_HUE, HI_AMT, BALANCE, FADE, TONE_SAT, VIBRANCE, DENSITY,
-    FILM_ON, STOCK, PROCESS, PROC_AMT, STRENGTH, FILM_EXPO, FILM_CON, FILM_SAT, WARMTH,
+    FILM_ON, FILM_MODEL, STOCK, PROCESS, PROC_AMT, STRENGTH, FILM_EXPO, FILM_CON, FILM_SAT, WARMTH,
     PRINT, PRINT_EXPO, LIGHT_R, LIGHT_G, LIGHT_B, PRINT_CON, PRINT_BLACK, PRINT_ROLL, PRINT_SAT, PRINT_FLASH,
-    TONING, TONE_AMT, PRINT_MIX,
+    PRINT_PROC, PRINT_SILVER, TONING, TONE_AMT, PRINT_MIX,
     HAL_ON, HAL_AMT, HAL_RAD, HAL_THR, HAL_HUE, HAL_SAT,
     BLOOM_ON, BLOOM_AMT, BLOOM_RAD, BLOOM_THR,
     GRAIN_ON, GRAIN_AMT, FORMAT, GRAIN_COLOR, GRAIN_SHADOW, GRAIN_SEED, GRAIN_ANIMATE,
@@ -85,6 +86,8 @@ struct Def {
 #define PRINTS "None - Display Curve (Output section)|Kodak Vision 2383|Kodak Vision Premier 2393|" \
     "Fujifilm Eterna-CP 3513DI|Fujifilm 3521XD|Kodak 2302 B&W Print|Lab Scan - Frontier style|Lab Scan - Noritsu style|" \
     "Kodak Endura Paper|Fujifilm Crystal Archive Paper|Ilford Multigrade B&W Paper|Slide Projection"
+#define PRINT_PROCS "Normal|Bleach Bypass (skip bleach)|ENR / CCE (silver retention)"
+#define FILM_MODELS "Physical Film (spectral negative + print, v1.3)|Classic DaviFilm (v1.2 look)"
 #define FORMATS "Super 8mm|16mm|Super 16mm|35mm (Super 35)|35mm Stills (Full Frame)|65mm|IMAX 15/70"
 #define TONINGS "None|Sepia|Selenium|Gold|Cyanotype"
 #define ROLES "Custom (no change)|Node 1 - Input + Balance (log out)|Node 2 - Film + Print + Output (log in)|" \
@@ -183,6 +186,10 @@ const Def kDefs[PARAM_COUNT] = {
     {DENSITY, "density", "Color Density", 'd', 0, 0, 1, G_TONE, nullptr, nullptr},
 
     {FILM_ON, "filmOn", "Enable Film Negative", 'b', 1, 0, 1, G_FILM, nullptr, nullptr},
+    {FILM_MODEL, "filmModel", "Color Science", 'c', 0, 0, 0, G_FILM, FILM_MODELS,
+     "Physical Film: every stock is simulated as real film - layer sensitivities, D-log E curves, inter-layer "
+     "effects, dyes and orange mask, then printed through real printer lights onto the print stock. "
+     "Classic: the v1.2 look (for old projects)."},
     {STOCK, "stock", "Negative Film Stock", 'c', 11, 0, 0, G_FILM, STOCKS,
      "Camera film.  Grain, halation and colour follow the stock.  Slide films are positives: use print "
      "'Slide Projection' or 'None'."},
@@ -192,21 +199,29 @@ const Def kDefs[PARAM_COUNT] = {
     {PROC_AMT, "processAmount", "Development Strength", 'd', 1, 0, 1, G_FILM, nullptr, nullptr},
     {STRENGTH, "strength", "Look Strength", 'd', 1, 0, 1, G_FILM, nullptr, nullptr},
     {FILM_EXPO, "filmExposure", "Film Exposure", 'd', 0, -3, 3, G_FILM, nullptr, nullptr},
-    {FILM_CON, "filmContrast", "Film Contrast", 'd', 1, 0.5, 1.5, G_FILM, nullptr, nullptr},
-    {FILM_SAT, "filmSat", "Film Saturation", 'd', 1, 0, 2, G_FILM, nullptr, nullptr},
-    {WARMTH, "warmth", "Negative Warmth", 'd', 0, -1, 1, G_FILM, nullptr, nullptr},
+    {FILM_CON, "filmContrast", "Film Contrast (gamma)", 'd', 1, 0.5, 1.5, G_FILM, nullptr,
+     "Development gamma of the negative layers."},
+    {FILM_SAT, "filmSat", "Film Color Density", 'd', 1, 0, 2, G_FILM, nullptr,
+     "Colour separation of the negative (inter-layer effect).  0 = black & white, 1 = the stock."},
+    {WARMTH, "warmth", "Camera Filter Warm-Cool", 'd', 0, -1, 1, G_FILM, nullptr,
+     "Like an 85 / 80 filter on the lens: + warmer, - cooler exposure of the negative."},
 
     {PRINT, "print", "Print Stock", 'c', 1, 0, 0, G_PRINT, PRINTS,
      "Positive the negative is printed / scanned to.  Needs Output on.  None = use the Output tone curve."},
     {PRINT_EXPO, "printExposure", "Print Exposure Stops", 'd', 0, -2, 2, G_PRINT, nullptr, "+ = brighter print (printer light density)."},
-    {LIGHT_R, "printerRed", "Printer Light Red", 'd', 0, -24, 24, G_PRINT, nullptr, "Printer points, 12 points = 1 stop.  + = more red."},
+    {LIGHT_R, "printerRed", "Printer Light Red", 'd', 0, -24, 24, G_PRINT, nullptr,
+     "Printer points (0.025 log E each, about 12 points = 1 stop).  + = more red on screen (less red printer light)."},
     {LIGHT_G, "printerGreen", "Printer Light Green", 'd', 0, -24, 24, G_PRINT, nullptr, "+ = more green, - = more magenta."},
     {LIGHT_B, "printerBlue", "Printer Light Blue", 'd', 0, -24, 24, G_PRINT, nullptr, "+ = more blue, - = more yellow."},
     {PRINT_CON, "printContrast", "Print Contrast", 'd', 1, 0.6, 1.5, G_PRINT, nullptr, nullptr},
     {PRINT_BLACK, "printBlack", "Print Black Density", 'd', 0, -1, 1, G_PRINT, nullptr, "+ = deeper blacks, - = lifted / faded blacks."},
     {PRINT_ROLL, "printRolloff", "Print Highlight Rolloff", 'd', 0, -2, 3, G_PRINT, nullptr, "+ = softer, longer highlights (stops)."},
     {PRINT_SAT, "printSat", "Print Saturation", 'd', 1, 0, 2, G_PRINT, nullptr, nullptr},
-    {PRINT_FLASH, "printFlash", "Print Flash", 'd', 0, 0, 1, G_PRINT, nullptr, "Pre-flash: milky, lifted blacks."},
+    {PRINT_FLASH, "printFlash", "Print Flash", 'd', 0, 0, 1, G_PRINT, nullptr, "Pre-flash of the print stock: softer, greyer highlights."},
+    {PRINT_PROC, "printProcess", "Print Process", 'c', 0, 0, 0, G_PRINT, PRINT_PROCS,
+     "Lab process of the print: bleach bypass / ENR keep silver in the print = deeper blacks, less colour, more contrast."},
+    {PRINT_SILVER, "printSilver", "Print Silver Retention", 'd', 1, 0, 1, G_PRINT, nullptr,
+     "How much silver the print process keeps (ENR / CCE are partial)."},
     {TONING, "toning", "Toning", 'c', 0, 0, 0, G_PRINT, TONINGS, "Print toning (strongest on black & white)."},
     {TONE_AMT, "toningAmount", "Toning Amount", 'd', 0.5, 0, 1, G_PRINT, nullptr, nullptr},
     {PRINT_MIX, "printStrength", "Print Strength", 'd', 1, 0, 1, G_PRINT, nullptr, "0 = neutral display curve, 1 = full print."},
@@ -390,11 +405,22 @@ public:
         const bool printOn = on(OUT_ON) && print != DF_PRINT_NONE;
         const bool mono = monoSwitch || (on(FILM_ON) && neg.mono > 0.5f) || (printOn && df_print_stock(print).mono > 0.5f);
 
+        const bool phys = (int)v[FILM_MODEL] == 0;
+        const int fm = monoSwitch ? 1 : 0;
+        // the negative the print stage reads (no film section = the ideal neutral negative)
+        const int pStock = on(FILM_ON) ? stock : 0, pProc = on(FILM_ON) ? proc : 0;
+        const float pAmt = on(FILM_ON) ? procAmt : 1.0f, pCon = on(FILM_ON) ? f(FILM_CON) : 1.0f;
         if (on(FILM_ON)) {
             const float st = f(STRENGTH), co = f(FILM_CON), sa = f(FILM_SAT), wa = f(WARMTH);
-            const int fm = monoSwitch ? 1 : 0;
-            P.film.name = "film";
-            P.film.fn = [=](float3 d) { return df_di_encode3(df_negative(df_di_decode3(d), stock, proc, procAmt, st, co, sa, wa, fm)); };
+            P.film.name = phys ? "film.phys" : "film";
+            if (phys) {
+                P.film.fn = [=](float3 d) {
+                    float3 o = df_di_encode3(df_fs_negative(df_di_decode3(d), stock, proc, procAmt, co, sa, wa, fm));
+                    return st >= 0.999f ? o : df_lerp3(d, o, st);
+                };
+            } else {
+                P.film.fn = [=](float3 d) { return df_di_encode3(df_negative(df_di_decode3(d), stock, proc, procAmt, st, co, sa, wa, fm)); };
+            }
             P.film.key = {(double)stock, (double)proc, procAmt, st, co, sa, wa, (double)fm};
         }
         if (on(OUT_ON)) {
@@ -406,10 +432,22 @@ public:
                             pk = f(PRINT_BLACK), pr = f(PRINT_ROLL), ps = f(PRINT_SAT), pf = f(PRINT_FLASH), ta = f(TONE_AMT),
                             pm = f(PRINT_MIX);
                 const int tn = (int)v[TONING];
-                P.output.name = "print";
+                const int pproc = (int)v[PRINT_PROC];
+                const float psil = pproc == 1 ? f(PRINT_SILVER) : (pproc == 2 ? 0.45f * f(PRINT_SILVER) : 0.0f);
+                P.output.name = phys ? "print.phys" : "print";
+                const DFFilm pf0 = df_fs_prepare(pStock, pProc, pAmt, pCon);
+                const DFPrintRef pref = df_fs_print_ref(pf0, print);
                 P.output.fn = [=](float3 d) {
                     float3 l = df_di_decode3(d);
-                    float3 o = df_print(l, disp, print, pe, make_float3(lr, lg, lb), pc, pk, pr, ps, pf, tn, ta, mo);
+                    float3 o;
+                    if (phys) {
+                        float3 w = df_fs_print_with(pf0, pref, l, print, make_float3(lr, lg, lb), pe, pc, pk, pr, pf, psil, mo);
+                        if (ps != 1.0f) w = df_saturation(w, ps);
+                        w = df_toning(w, tn, ta);
+                        o = df_mul(df_dwg_to_display(disp), w);
+                    } else {
+                        o = df_print(l, disp, print, pe, make_float3(lr, lg, lb), pc, pk, pr, ps, pf, tn, ta, mo);
+                    }
                     if (pm < 0.999f) {
                         float3 n = mo ? df_output_tonemap_mono(l, disp, curve, oc, mid, toe, wh)
                                       : df_output_tonemap(l, disp, curve, oc, mid, toe, wh, os, hp);
@@ -417,7 +455,8 @@ public:
                     }
                     return o;
                 };
-                P.output.key = {(double)disp, (double)print, pe, lr, lg, lb, pc, pk, pr, ps, pf, (double)tn, ta, pm, (double)mo};
+                P.output.key = {(double)disp, (double)print, pe, lr, lg, lb, pc, pk, pr, ps, pf, (double)tn, ta, pm, (double)mo,
+                                phys ? 1.0 : 0.0, (double)pStock, (double)pProc, pAmt, pCon, psil};
                 if (pm < 0.999f) for (double x : {(double)curve, (double)oc, (double)mid, (double)toe, (double)wh, (double)os, (double)hp})
                     P.output.key.push_back(x);
                 // split view 'before': the display curve without the print

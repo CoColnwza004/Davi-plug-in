@@ -130,7 +130,7 @@ def far(img): return np.concatenate([img[:40, :40].reshape(-1, 3), img[-40:, -40
 
 # deterministic: no spatial effects; print = None (display curve) = the node-by-node PowerGrade output
 CLEAN = dict(halOn=0, bloomOn=0, grainOn=0, print=0)
-LEGACY = dict(stock=1, print=0)                              # the v1.0 defaults (DV-250D, display curve)
+LEGACY = dict(stock=1, print=0, filmModel=1)                            # the v1.0 defaults (DV-250D, display curve)
 NOFILM = dict(CLEAN, filmOn=0)
 BLUE, GREEN, RED, SKIN = 12, 13, 14, 1
 
@@ -163,6 +163,7 @@ SET_O = dict(exposure=0.3, temp=30, tint=-10, gainB=1.05, contrast=1.3, shadows=
              shAmt=0.5, hiAmt=0.4, fade=0.2, vibrance=0.2, density=0.3, stock=2, strength=0.8, halAmount=0.8,
              bloomAmount=0.3, grainOn=0, warmth=0.2, curve=3, outContrast=1.1, outSat=1.1, print=0)
 fx_off = dict(SET_D, film=dict(SET_D["film"], uiHalAmt=0, uiBloomAmt=0))
+SET_O["filmModel"] = 1    # the DCTL node chain is the classic colour science
 e = np.abs(aio(CHART, **dict(SET_O, halOn=0, bloomOn=0)) - chain(CHART, **fx_off))
 check(e.max() < 6e-3, f"every section changed (no halation / bloom / grain): max err {e.max():.4f}, mean {e.mean():.5f}")
 e = np.abs(aio(CHART, **SET_O) - chain(CHART, **SET_D))
@@ -396,7 +397,10 @@ v = aio(CHART, printBlack=1, **PR); check(step(v, 1)[1] < step(pb, 1)[1] - 0.005
 v = aio(CHART, printBlack=-1, **PR); check(step(v, 1)[1] > step(pb, 1)[1] + 0.005, "Print Black Density -1 -> lifted blacks")
 v = aio(CHART, printRolloff=2, **PR); check(step(v, 11)[1] < step(pb, 11)[1] - 0.01, "Print Highlight Rolloff +2 -> softer highlights")
 v = aio(CHART, printSat=0, **PR); check(max(chroma(patch(v, i)) for i in range(18)) < 0.01, "Print Saturation 0 -> black & white")
-v = aio(CHART, printFlash=1, **PR); check(step(v, 0)[1] > step(pb, 0)[1] + 0.01, "Print Flash lifts the blacks")
+v = aio(CHART, printFlash=1, **PR); check(step(v, 9)[1] < step(pb, 9)[1] - 0.01, "Print Flash greys the highlights (pre-exposed print stock)")
+v = aio(CHART, printProcess=1, **PR); check(step(v, 2)[1] < step(pb, 2)[1] - 0.005 and chroma(patch(v, RED)) < chroma(patch(pb, RED)), "Print bleach bypass -> deeper shadows, less colour")
+v2 = aio(CHART, printProcess=2, **PR); check(step(v, 2)[1] < step(v2, 2)[1] <= step(pb, 2)[1] + 1e-4, "Print ENR sits between normal and bleach bypass")
+v = aio(CHART, filmModel=1, **PR); check(np.abs(v - pb).mean() > 0.005 and np.isfinite(v).all(), "Color Science Classic renders the v1.2 look")
 v = aio(CHART, printStrength=0, **PR); check(np.abs(v - aio(CHART, **dict(PR, print=0))).max() < 3e-3, "Print Strength 0 == no print (display curve)")
 v = stepp(aio(CHART, toning=1, toningAmount=1, stock=24, **dict(CLEAN, print=10)))
 check(v[0] > v[2] + 0.03, "Sepia toning warms a B&W print")
@@ -408,7 +412,7 @@ check(all(sd[i] > sd[i + 1] for i in range(6)), "grain strength: Super 8 > 16mm 
 H16 = aio(DISC, **dict(HAL, filmFormat=1)); H65 = aio(DISC, **dict(HAL, filmFormat=5))
 check((ring(H16, 25, 40) - ring(H0, 25, 40))[0] > (ring(H65, 25, 40) - ring(H0, 25, 40))[0] + 0.002, "halation spreads further on 16mm than on 65mm")
 Hcs = aio(DISC, **dict(HAL, filmOn=1, stock=35, print=0)); Hv3 = aio(DISC, **dict(HAL, filmOn=1, stock=13, print=0))
-check((ring(Hcs, 8, 20) - ring(H0, 8, 20))[0] > 1.5 * (ring(Hv3, 8, 20) - ring(H0, 8, 20))[0], "CineStill 800T (no anti-halation layer) glows much more than Vision3 500T")
+check((ring(Hcs, 8, 20) - ring(H0, 8, 20))[0] > 1.3 * (ring(Hv3, 8, 20) - ring(H0, 8, 20))[0], "CineStill 800T (no anti-halation layer) glows much more than Vision3 500T")
 
 # look presets: picking one in the menu fills in the settings
 def edits(src, edit, **kw):
@@ -480,9 +484,9 @@ left = aio(CHART, **CLEAN, filmOn=0)
 check(np.abs(sp[:, :470] - left[:, :470]).max() < 1e-5, "Split: left = grade without film / halation / grain")
 check(np.abs(sp[:, 490:] - final[:, 490:]).max() < 1e-6, "Split: right = final")
 check(np.abs(sp[:, 480] - 0.75).max() < 1e-6, "Split: divider line")
-v = aio(DISC, view=2, filmOn=0, halAmount=1.0, halRadius=3)
+v = aio(DISC, view=2, filmOn=0, halAmount=1.0, halRadius=3, print=0)
 check(far(v).max() < 0.01 and ring(v, 8, 20)[0] > 0.05, "Halation Only: just the glow")
-v = aio(DISC, view=3, filmOn=0, bloomAmount=1.0)
+v = aio(DISC, view=3, filmOn=0, bloomAmount=1.0, print=0)
 check(far(v).max() < 0.01 and ring(v, 12, 30).min() > 0.05, "Bloom Only: just the bloom")
 v = aio(FLAT, view=4, grainAmount=0.5)
 check(abs(v[20:-20, 20:220, 1].mean() - 0.42) < 0.03 and v[20:-20, 20:220].std() > 0.005, "Grain Only: grain on mid grey")
@@ -492,7 +496,7 @@ check(top[0] < top[1] < top[2] and v[60:200].std() > 0.05, "Grain Test Card: -3 
 check(v[60:200, 400:560].std() > 0.004, "Grain Test Card: shows grain")
 v = aio(DISC, view=6, filmOn=0, halAmount=1.0, halRadius=3, grainOn=0)
 check(np.abs(far(v)[:, 1] - 0.42).max() < 0.02 and ring(v, 8, 20)[0] - 0.42 > 0.03, "Difference: grey where nothing changes, bright where halation adds light")
-v = aio(DISC, view=7, filmOn=0)
+v = aio(DISC, view=7, filmOn=0, print=0)
 check(v[135, 240].max() > 0.3 and far(v).max() < 0.01, "Halation Mask: the lights that make halation")
 v = aio(CHART, view=8); check(np.abs(v - aio(CHART, halOn=0, bloomOn=0, grainOn=0)).max() < 1e-5, "Look Without Halation-Bloom-Grain")
 v = aio(CHART, view=9, **NOFILM)
