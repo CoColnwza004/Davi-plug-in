@@ -164,6 +164,37 @@ Channel mixer + offset/contrast แยก R G B (แยกสี RGB)
 | Zebra Low IRE | 3.0 | 0.0 … 20.0 | zebra ฟ้า: ต่ำกว่า IRE นี้ |
 | Split Original | 0.0 | 0.0 … 1.0 | ตำแหน่งเส้นแบ่ง before/after |
 
+## 10 DaviFilm FilmPrint
+
+สีฟิล์ม v1.3 ทั้งระบบในโหนดเดียว (DWG/DI → จอ): เนกาทีฟ 52 ตัว + การล้าง → printer lights → print 12 แบบ — ตรงกับ All-in-One (Physical Film) ดู FILM_SCIENCE.md
+
+| พารามิเตอร์ | ค่าเริ่มต้น | ช่วง | คำอธิบาย |
+|---|---|---|---|
+| Film Stock | Kodak Vision3 250D 5207 | DaviFilm Clean Neutral · DaviFilm DV-250D Daylight · DaviFilm DV-500T Tungsten Cine · DaviFilm DV-400 Portrait · DaviFilm DV-200 Golden · DaviFilm DV-100 Slide · DaviFilm DV-800 Night · DaviFilm Bleach Bypass · DaviFilm Cross Process · DaviFilm DV-400 Mono BW · Kodak Vision3 50D 5203 · Kodak Vision3 250D 5207 · Kodak Vision3 200T 5213 · Kodak Vision3 500T 5219 · Kodak Ektachrome 100D Reversal · Kodak Double-X 5222 BW · Kodak Portra 160 · Kodak Portra 400 · Kodak Portra 800 · Kodak Ektar 100 · Kodak Gold 200 · Kodak UltraMax 400 · Kodak ColorPlus 200 · Kodak Ektachrome E100 Slide · Kodak Tri-X 400 BW · Kodak T-Max 400 BW · Fujifilm Eterna 500T · Fujifilm Eterna Vivid 500 · Fujifilm Reala 500D · Fujifilm Pro 400H · Fujifilm Superia X-TRA 400 · Fujifilm Fujicolor C200 · Fujifilm Velvia 50 Slide · Fujifilm Provia 100F Slide · Fujifilm Acros 100 II BW · CineStill 800T · CineStill 50D · CineStill 400D · Lomography Color Negative 100 · Lomography Color Negative 400 · Lomography Color Negative 800 · LomoChrome Purple · LomoChrome Metropolis · LomoChrome Turquoise · Lomography Berlin Kino 400 BW · Lomography Lady Grey 400 BW · Ilford HP5 Plus 400 BW · Ilford FP4 Plus 125 BW · Ilford Delta 3200 BW · Ilford Pan F Plus 50 BW · Ilford XP2 Super 400 BW · Harman Phoenix 200 | ฟิล์มที่ใส่กล้อง (เนกาทีฟ / สไลด์ / ขาวดำ) |
+| Development | Normal | Normal · Push 1 · Push 2 · Push 3 · Pull 1 · Pull 2 · Bleach Bypass · Silver Retention ENR-CCE · Cross Process · Flashed Negative | การล้างฟิล์ม: push / pull / bleach bypass / ENR / cross / flash |
+| Development Strength | 1.0 | 0.0 … 1.0 | ความแรงของการล้าง (ใช้กับ bleach bypass / ENR / cross / flash) |
+| Film Exposure | 0.0 | -3.0 … 3.0 | แสงที่เข้าฟิล์ม หน่วย stop |
+| Film Contrast | 1.0 | 0.5 … 1.5 | gamma ของเนกาทีฟ (ความแรงของการล้าง) |
+| Film Color Density | 1.0 | 0.0 … 2.0 | การแยกสีของเนกาทีฟ (inter-layer): 0 = ขาวดำ, 1 = ตามฟิล์ม |
+| Camera Filter Warm-Cool | 0.0 | -1.0 … 1.0 | เหมือนฟิลเตอร์ 85 / 80 หน้าเลนส์: + อุ่น, − เย็น |
+| Print Stock | Kodak Vision 2383 | None - Negative Only log out · Kodak Vision 2383 · Kodak Vision Premier 2393 · Fujifilm Eterna-CP 3513DI · Fujifilm 3521XD · Kodak 2302 BW Print · Lab Scan - Frontier style · Lab Scan - Noritsu style · Kodak Endura Paper · Fujifilm Crystal Archive Paper · Ilford Multigrade BW Paper · Slide Projection | ฟิล์มพิมพ์ / การสแกน / กระดาษ / ฉายสไลด์ · None = ส่งเนกาทีฟออกเป็น DWG/DI (ต่อด้วย 08 Output) |
+| Print Exposure Stops | 0.0 | -2.0 … 2.0 | + = print สว่างขึ้น (ไฟเครื่องพิมพ์) |
+| Printer Light Red | 0.0 | -24.0 … 24.0 | printer point (12 = 1 stop): + แดงขึ้น, − ฟ้า |
+| Printer Light Green | 0.0 | -24.0 … 24.0 | + เขียวขึ้น, − ม่วงแดง |
+| Printer Light Blue | 0.0 | -24.0 … 24.0 | + น้ำเงินขึ้น, − เหลือง |
+| Print Contrast | 1.0 | 0.6 … 1.5 | ความชันของ print |
+| Print Black Density | 0.0 | -1.0 … 1.0 | + ดำลึก, − ดำซีด |
+| Print Highlight Rolloff | 0.0 | -2.0 … 3.0 | + ไฮไลต์นุ่มยาวขึ้น |
+| Print Saturation | 1.0 | 0.0 … 2.0 | ความอิ่มสีของ print |
+| Print Flash | 0.0 | 0.0 … 1.0 | pre-flash ของฟิล์มพิมพ์: ไฮไลต์นุ่มและเทาลง |
+| Print Process | Normal | Normal · Bleach Bypass · ENR-CCE | bleach bypass / ENR ของฟิล์มพิมพ์: ดำลึก สีน้อยลง |
+| Print Silver Retention | 1.0 | 0.0 … 1.0 | เก็บเงินไว้ใน print มากแค่ไหน |
+| Toning | None | None · Sepia · Selenium · Gold · Cyanotype | toning ของ print (เห็นชัดกับขาวดำ) |
+| Toning Amount | 0.5 | 0.0 … 1.0 | ความแรงของ toning |
+| Black and White | ปิด | เปิด/ปิด | ทำทั้งระบบเป็นขาวดำ |
+| Display | Rec.709 Gamma 2.4 | Rec.709 Gamma 2.4 · sRGB · Rec.709 Gamma 2.2 · P3-D65 Gamma 2.6 · Display P3 · Rec.2020 Gamma 2.4 | จอ/มาตรฐานปลายทาง |
+| Gamut Compress | 1.0 | 0.0 … 1.0 | บีบสีที่เกินขอบเขตจอ |
+
 ## DaviFilm Grain
 
 Film grain แยกเดี่ยว (เข้า-ออก DWG/DI)

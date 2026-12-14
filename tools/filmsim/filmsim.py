@@ -71,6 +71,12 @@ def softplus(x):
     return np.where(x > 20.0, x, np.log1p(np.exp(np.minimum(x, 20.0))))
 
 
+def ramp(x, h=0.15):
+    """max(x, 0) with the corner rounded over |x| < h (C1, so LUTs interpolate it well)."""
+    x = np.asarray(x, dtype=np.float64)
+    return np.where(x <= -h, 0.0, np.where(x >= h, x, (x + h) ** 2 / (4.0 * h)))
+
+
 def smooth(e0, e1, x):
     t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
@@ -305,7 +311,7 @@ class Prepared:
         """bleach bypass / ENR: retained silver = neutral density where the film is dense"""
         if not self.silver:
             return D
-        return D + self.silver * np.maximum(D.mean(-1, keepdims=True) - self.dmin.min(), 0.0)
+        return D + self.silver * ramp(D.mean(-1, keepdims=True) - self.dmin.min())
 
     def curve(self, x):
         return np.stack([hd_curve(self.sgn * x[..., i], self.gamma[i], self.dmin[i], self.dmid[i], self.dmax[i],
@@ -410,6 +416,13 @@ def render_print(pp, pr, v, lights=(0, 0, 0), pexpo=0.0, pcon=1.0, black=0.0, ro
     """film-stage output v (encoded densities) -> DaVinci Wide Gamut display-linear (before display encoding)"""
     D = pp.decode(v)
     lights = np.asarray(lights, float)
+    if pp.kind == KIND_REV and pr.kind != PK_BW:      # slide (projected or scanned): the film itself is the picture
+        K, _ = rev_view(pp.st.dyes)
+        T = 10 ** -(pp.spectral(D))
+        o = T @ K.T * 2.0 ** pexpo + pr.flare
+        if mono:
+            o = np.repeat((o @ np.array([0.2741, 0.8736, -0.1477]))[..., None], 3, -1)
+        return o
     if pr.kind == PK_SCAN:
         def sd(Dx):
             return -np.log10(np.maximum(10 ** -pp.spectral(Dx) @ SCAN_W.T, 1e-14))
@@ -425,13 +438,6 @@ def render_print(pp, pr, v, lights=(0, 0, 0), pexpo=0.0, pcon=1.0, black=0.0, ro
         y = m + sat * (y - m)
         o = tone(np.maximum(y, 0.0), c)
         return o @ R709_TO_DWG.T
-    if pp.kind == KIND_REV and pr.kind != PK_BW:      # projected slide: the film itself is the picture
-        K, _ = rev_view(pp.st.dyes)
-        T = 10 ** -(pp.spectral(D))
-        o = T @ K.T * 2.0 ** pexpo + pr.flare
-        if mono:
-            o = np.repeat((o @ np.array([0.2741, 0.8736, -0.1477]))[..., None], 3, -1)
-        return o
     T = 10 ** -pp.spectral(D)
     E = T @ pr.W.T
     Eg = 10 ** -pp.spectral(pp.Dg) @ pr.W.T
@@ -440,10 +446,10 @@ def render_print(pp, pr, v, lights=(0, 0, 0), pexpo=0.0, pcon=1.0, black=0.0, ro
     top = (pr.dmax - pr.dmin) * (1.0 + 0.15 * black)
     toe = max(pr.toe * (1.0 + 0.6 * roll), 0.04)
     Dv = np.stack([hd_curve(x[..., i], pr.gamma[i] * pcon, 0.0, pr.aim, top[i], toe, pr.sh) for i in range(3)], -1)
-    Dv = Dv + 0.3 * black * np.maximum(Dv - pr.aim, 0.0)                    # deeper / lifted blacks
+    Dv = Dv + 0.3 * black * ramp(Dv - pr.aim)                    # deeper / lifted blacks
     if mono or pr.kind == PK_BW:
         Dv = np.repeat(Dv.mean(-1, keepdims=True), 3, -1)
-    sil = psilver * 0.6 * np.maximum(Dv.mean(-1, keepdims=True) - pr.aim, 0.0)   # silver kept where the print is dense
+    sil = psilver * 0.6 * ramp(Dv.mean(-1, keepdims=True) - pr.aim)   # silver kept where the print is dense
     if pr.kind == PK_BW:
         return np.repeat(10 ** -(Dv[..., :1] + sil), 3, -1) + pr.flare
     dy = np.stack([interp_table(pr.ntab[:, i], Dv[..., i]) for i in range(3)], -1)

@@ -32,6 +32,8 @@ jobs:
         run: |
           g++ -std=c++14 -O2 -pthread -Iofx/src -Idctl/DaviFilm tests/pool_stress.cpp -o build/pool_stress && build/pool_stress
           g++ -std=c++14 -O1 -g -fsanitize=address,undefined -pthread -Iofx/src -Idctl/DaviFilm tests/pool_stress.cpp -o build/pool_stress_asan && build/pool_stress_asan
+      - name: Film model tests (C runtime vs reference model, data tables up to date)
+        run: python3 tests/test_filmsim.py
       - name: Tests (DCTL harness + OFX vs DCTL)
         env:
           OFX_TEST_HOST: ${{ github.workspace }}/build/testhost/ofxtesthost
@@ -162,7 +164,7 @@ jobs:
           cp -r powergrade $P/PowerGrade
           cp -r docs $P/docs
           cp README.md $P/
-          cp installers/Install_DaviFilm_Windows.bat installers/install_linux.sh installers/README_INSTALL_TH.txt $P/
+          cp installers/Install_DaviFilm_Windows.bat installers/install_linux.sh installers/README_INSTALL_TH.txt installers/HOW_TO_INSTALL_TH.txt $P/
           cp artifacts/mac-dmg/DaviFilm-Mac.dmg $P/
           find $P -maxdepth 3 | head -60
           zip -qr DaviFilm.zip $P
@@ -171,10 +173,27 @@ jobs:
         with:
           name: DaviFilm-package
           path: DaviFilm
+      - name: Drag-in OFX folder (no installer)
+        run: |
+          set -e
+          Q=DaviFilm-OFX-DragIn
+          for a in macos:Mac windows:Windows linux:Linux; do
+            mkdir -p $Q/${a#*:}; cp -r artifacts/ofx-${a%%:*} $Q/${a#*:}/DaviFilm.ofx.bundle
+          done
+          mkdir -p $Q/DCTL && cp -r dctl/DaviFilm $Q/DCTL/DaviFilm
+          cp -r powergrade $Q/PowerGrade
+          cp installers/HOW_TO_INSTALL_TH.txt $Q/
+          find $Q -maxdepth 3 | head -40
+          zip -qr DaviFilm-OFX-DragIn.zip $Q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DaviFilm-OFX-DragIn
+          path: DaviFilm-OFX-DragIn
       - name: GitHub release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
             DaviFilm.zip
+            DaviFilm-OFX-DragIn.zip
             artifacts/mac-dmg/DaviFilm-Mac.dmg

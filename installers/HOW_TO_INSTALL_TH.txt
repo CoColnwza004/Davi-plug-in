@@ -1,0 +1,111 @@
+DaviFilm v1.3 - วิธีติดตั้งแบบลากใส่โฟลเดอร์เอง (ไม่ต้องใช้ตัวติดตั้ง)
+=====================================================================
+
+ในโฟลเดอร์นี้มี
+  Mac/DaviFilm.ofx.bundle        ปลั๊กอิน OFX สำหรับ macOS (Apple Silicon + Intel)
+  Windows/DaviFilm.ofx.bundle    ปลั๊กอิน OFX สำหรับ Windows 10/11 (64-bit)
+  Linux/DaviFilm.ofx.bundle      ปลั๊กอิน OFX สำหรับ Linux
+  DCTL/DaviFilm                  ไฟล์ DCTL (ใช้กับ Resolve Studio)
+  PowerGrade                     วิธีทำ PowerGrade + รูปผัง node
+
+สำคัญ: ปิด DaVinci Resolve ก่อนติดตั้งทุกครั้ง
+       ลากทั้งโฟลเดอร์ "DaviFilm.ofx.bundle" (ห้ามเปิดเข้าไปลากไฟล์ข้างใน)
+
+
+1) ปลั๊กอิน OFX  (ใช้ได้ทั้ง Resolve ฟรี และ Studio)
+-----------------------------------------------------
+
+MAC
+  1. เปิด Finder -> เมนู Go -> Go to Folder...  (หรือกด Shift+Cmd+G)
+  2. พิมพ์   /Library/OFX/Plugins   แล้วกด Enter
+     ถ้าขึ้นว่าไม่มีโฟลเดอร์: ไปที่ /Library แล้วสร้างโฟลเดอร์ชื่อ OFX
+     ข้างในสร้างอีกโฟลเดอร์ชื่อ Plugins  (Mac จะถามรหัสผ่าน ใส่รหัสเครื่อง)
+  3. ลาก  Mac/DaviFilm.ofx.bundle  ไปวางในโฟลเดอร์ Plugins
+     (Mac ถามรหัสผ่าน -> กด Authenticate แล้วใส่รหัสเครื่อง)
+  4. ปลดล็อกไฟล์ที่ดาวน์โหลดมา (ทำครั้งเดียว): เปิดแอป Terminal แล้ววางคำสั่งนี้ กด Enter ใส่รหัสเครื่อง
+
+       sudo xattr -dr com.apple.quarantine /Library/OFX/Plugins/DaviFilm.ofx.bundle
+
+     (ตอนพิมพ์รหัสผ่านจะไม่เห็นตัวอักษร เป็นเรื่องปกติ)
+     ถ้าเปิด Resolve แล้วยังไม่เห็นปลั๊กอิน ให้รันอีกคำสั่ง แล้วเปิด Resolve ใหม่
+
+       sudo codesign --force --deep --sign - /Library/OFX/Plugins/DaviFilm.ofx.bundle
+
+WINDOWS
+  1. เปิด File Explorer แล้ววางที่อยู่นี้ในช่องด้านบน กด Enter
+
+       C:\Program Files\Common Files\OFX\Plugins
+
+     ถ้าไม่มีโฟลเดอร์: ไปที่ C:\Program Files\Common Files แล้วสร้างโฟลเดอร์ OFX
+     ข้างในสร้างโฟลเดอร์ Plugins
+  2. ลาก  Windows\DaviFilm.ofx.bundle  ไปวางในโฟลเดอร์ Plugins
+     ถ้า Windows ถามสิทธิ์ Administrator กด Continue
+  3. ถ้าเคยลงเวอร์ชันเก่า ให้กด "Replace the files in the destination"
+
+LINUX
+  เปิด Terminal ในโฟลเดอร์นี้แล้วพิมพ์
+
+       sudo mkdir -p /usr/OFX/Plugins
+       sudo cp -r Linux/DaviFilm.ofx.bundle /usr/OFX/Plugins/
+
+เปิดใช้
+  เปิด Resolve -> หน้า Color -> กด Effects (มุมขวาบน) -> หมวด "DaviFilm"
+  ลาก "DaviFilm All-in-One" ไปวางบน node
+  * ลากไปวางบนเส้นเชื่อมระหว่าง node = ได้ node ใหม่พร้อมเอฟเฟกต์ทันที
+  เลือก Camera Log ให้ตรงกล้อง แล้วเลือก Film Stock / Print Stock
+
+  ถ้าไม่เห็นหมวด DaviFilm
+  - เช็กว่าวางทั้งโฟลเดอร์ DaviFilm.ofx.bundle ถูกที่ (ข้างใน Plugins ตรง ๆ)
+  - Resolve -> Preferences -> System -> Video Plugins -> ติ๊ก DaviFilm ให้เปิดอยู่
+  - ปิด Resolve แล้วเปิดใหม่
+
+
+2) DCTL  (Resolve Studio เท่านั้น - รันบน GPU เร็วที่สุด)
+--------------------------------------------------------
+
+  1. Resolve -> File -> Project Settings -> Color Management
+     -> Lookup Tables -> กด "Open LUT Folder"
+     (หรือไปเอง  Mac:     /Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT
+                 Windows: C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\LUT
+                 Linux:   /opt/resolve/LUT )
+  2. ลากโฟลเดอร์  DCTL/DaviFilm  ทั้งโฟลเดอร์ไปวางในโฟลเดอร์ LUT
+     (ต้องมีไฟล์ .h อยู่ด้วยกัน ห้ามแยกไฟล์ออกมา)
+  3. กลับไปที่ Project Settings -> Color Management -> กด "Update Lists" (หรือเปิด Resolve ใหม่)
+
+  ใช้ 1 node จบ (สีฟิล์มแบบเดียวกับปลั๊กอิน v1.3):
+     01_DaviFilm_Input        node แรก - เลือกกล้อง (Log -> DaVinci Wide Gamut)
+     10_DaviFilm_FilmPrint    node สุดท้าย - ฟิล์มเนกาทีฟ 52 แบบ + การล้าง + printer lights
+                              + print 12 แบบ (2383, 2393, Frontier, Noritsu, กระดาษ, สไลด์) -> จอ
+
+  วิธีใส่แบบปรับค่าได้:  Effects -> ResolveFX Color -> "DCTL" -> ลากใส่ node
+                         ช่อง DCTL List เลือก DaviFilm / 10_DaviFilm_FilmPrint
+  วิธีใส่เร็ว (ค่าเริ่มต้น): เปิดแผง LUTs (มุมซ้ายบนหน้า Color) -> โฟลเดอร์ DaviFilm
+                         -> ลาก DCTL ไปวางบน node  (แบบนี้ไม่มี slider ให้ปรับ)
+
+
+3) PowerGrade  (ลากใส่คลิปแล้วได้ node ครบชุด)
+-----------------------------------------------
+
+  ไฟล์ PowerGrade (.drx) ต้องให้ Resolve สร้างเอง ทำครั้งเดียว แล้วใช้ได้ทุกโปรเจกต์:
+  1. หน้า Color: สร้าง node ตามรูปในโฟลเดอร์ PowerGrade (หรืออ่าน PowerGrade/README.md)
+     แบบง่ายสุด 3 node:
+       node 1  DaviFilm All-in-One   Node Role = "Node 1 - Input + Balance (log out)"
+       node 2  (ว่างไว้ ใช้เครื่องมือ Resolve แก้สีเฉพาะจุด)
+       node 3  DaviFilm All-in-One   Node Role = "Node 2 - Film + Print + Output (log in)"
+  2. คลิกขวาที่ภาพ -> Grab Still
+  3. แผง Gallery -> คลิกขวาที่ช่อง Albums -> Add PowerGrade Album
+     ลาก still ไปใส่อัลบั้ม PowerGrade
+  4. ใช้งาน: ลาก still จากอัลบั้ม PowerGrade ไปวางบนคลิก (หรือคลิกเมาส์กลาง)
+     -> ได้ node ทั้งชุดพร้อมค่าทันที ทุกโปรเจกต์
+  5. แชร์ให้คนอื่น: คลิกขวาที่ still -> Export -> ได้ไฟล์ .drx
+     คนที่ได้ไฟล์: Gallery -> คลิกขวา -> Import -> เลือกไฟล์ .drx
+
+
+ตั้งค่าโปรเจกต์ที่แนะนำ (ครั้งเดียว)
+  Project Settings -> Color Management
+    Color science:          DaVinci YRGB
+    Timeline color space:   Rec.709 Gamma 2.4
+  ไม่ต้องใส่ CST / LUT ที่คลิป (DaviFilm แปลงกล้องให้เอง)
+
+ถอนการติดตั้ง: ลบโฟลเดอร์ DaviFilm.ofx.bundle ออกจากโฟลเดอร์ Plugins
+             และลบโฟลเดอร์ DaviFilm ออกจากโฟลเดอร์ LUT

@@ -1,4 +1,4 @@
-# การทดสอบ DaviFilm (v1.2)
+# การทดสอบ DaviFilm (v1.3)
 
 ทุก tool ถูกทดสอบโดยการ **render ภาพจริงผ่าน OFX host** (ตัวโหลด plug-in แบบเดียวกับที่โปรแกรมตัดต่อใช้)
 แล้ววัดค่าพิกเซลที่ออกมา ไม่ใช่แค่เช็กว่าโหลดผ่าน
@@ -12,6 +12,7 @@
 cmake -S ofx -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
 tests/ofxhost/build_host.sh build/_deps/openfx-src build/testhost   # ต้องมี libexpat
 export OFX_TEST_HOST=$PWD/build/testhost/ofxtesthost OFX_PLUGIN_PATH=$PWD/build/bundle
+python3 tests/test_filmsim.py       # สีฟิล์ม v1.3: โค้ด C (OFX + DCTL) == โมเดลอ้างอิง tools/filmsim, ตารางข้อมูลเป็นปัจจุบัน
 python3 tests/run_tests.py          # DCTL == OFX ทุก node
 python3 tests/test_tools.py         # ทุก tool ทุก parameter + ความเร็ว (--quick = ข้าม E/F)
 ```
@@ -25,9 +26,10 @@ CI (GitHub Actions) รันชุดนี้ทุกครั้งที่
 | **A  All-in-One = ต่อ node แยก** | ภาพจาก All-in-One ต้องตรงกับการต่อ DCTL 01→08 ทีละ node (ไม่มี halation: max err 0.0027, เปิดทุกส่วน: 0.0045, มี halation: mean err 0.0011 เพราะ blur ต่างวิธีเล็กน้อย) |
 | **B  ทุกส่วนทำงานจริง** | ปรับแต่ละส่วนแล้ววัดว่าภาพเปลี่ยนไปในทิศที่ถูก เช่น Temp อุ่นขึ้น → R/B เพิ่ม, Contrast ↑ → ห่างจาก mid gray มากขึ้น, Saturation 0 → ขาวดำ, Halation → มีแสงแดงรอบจุดสว่าง, threshold สูงขึ้น → glow น้อยลง, Grain → มี noise ขนาด/ความแรงตามที่ตั้ง, ปิด Enable → ส่วนนั้นไม่มีผล |
 | **C  ทุก View** | ทั้ง 19 View render ได้และให้ผลที่ถูกต้อง เช่น False Color Stops บอก stop ถูก (±0.25), Zebra ขึ้นเฉพาะที่เกินค่า, Grey = ภาพขาวดำ, Split แบ่งที่ตำแหน่งที่ตั้ง |
-| **D  Node แยก / RapidGrade** | ครบ 13 plug-in, RapidGrade / Halation / Grain ตรงกับ DCTL ของตัวเอง ทุก View ของ RapidGrade render ได้ |
+| **D  Node แยก / RapidGrade** | ครบ 14 plug-in, RapidGrade / Halation / Grain ตรงกับ DCTL ของตัวเอง ทุก View ของ RapidGrade render ได้ |
 | **E  ความทนทาน** | ทุก parameter ที่ค่า min และ max, ทุกตัวเลือกในเมนู (All-in-One 257 แบบ, RapidGrade 74, FilmLook 59 ฯลฯ) ต้องไม่มี NaN/Inf; ภาพขนาดแปลก 1×1, 7×3, 333×77, 2×600 ทุก View |
 | **B12 คลังฟิล์ม (v1.2)** | ฟิล์มทั้ง 52 ตัว render ได้ ค่าถูกช่วง, ขาวดำ 12 ตัวเป็นกลาง, ฟิล์มสีทุกตัวไม่ซ้ำกัน, Velvia อิ่มกว่า Portra, 500T เงาเย็นกว่า 50D, LomoChrome Purple เปลี่ยนเขียวเป็นม่วง · การล้าง: push เพิ่มคอนทราสต์ตามลำดับ, pull ลด, bleach bypass จืด+แข็ง, push เพิ่มเกรน · เกรนตามฟิล์ม 50D < 500T < Delta 3200 · Print 12 แบบ: ทุกตัวเปลี่ยนภาพ, 2393 แข็งกว่า 2383 แข็งกว่า 3513, printer lights R/G/B ไปทางสีที่ถูก, exposure / contrast / black / rolloff / sat / flash / toning / strength ทำงานถูกทิศ · Film Format: เกรนแรง Super 8 > 16 > S16 > 35 > FF > 65 > IMAX และหยาบกว่าบน 16mm, halation กว้างกว่าบน 16mm, CineStill glow มากกว่า Vision3 · Look Preset ทั้ง 32 ตั้งค่าตรงตาราง ไม่ซ้ำกัน · Node Role 1 → 2 ได้ผลเท่ากับทำในโหนดเดียว · ขาวดำเป็นกลางทุกกรณี |
+| **A2 Physical Film (v1.3)** | DCTL `01 → 10_DaviFilm_FilmPrint` ต้องตรงกับ All-in-One (Physical Film) หลายฟิล์ม / การล้าง / print (max err < 0.012, mean < 0.002) · `tests/test_filmsim.py`: ฟิล์ม 52 × การล้าง 10 × print 12 ตรงกับโมเดลอ้างอิง (≤ 0.00006 stop), เทากลางเป็นกลาง, เส้นโค้งไม่ย้อนกลับ, ไม่มี NaN |
 | **F  ความเร็ว** | วัดเวลา render HD และ 4K |
 
 | **NaN / Inf** | ภาพที่มีค่า NaN, Inf, ±1e30 (เจอได้ใน RAW / full resolution / ค่าจาก node อื่น) ผ่านทุก plug-in ทุก View ต้องไม่ crash และผลต้องไม่มี NaN |

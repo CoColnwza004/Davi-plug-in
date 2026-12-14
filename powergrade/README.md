@@ -1,8 +1,13 @@
 # DaviFilm PowerGrade
 
-มี 2 แบบ:
-* **แบบ A — All-in-One PowerGrade (แนะนำ, v1.2)** ใช้ DaviFilm All-in-One 2 โหนด คั่นด้วยเครื่องมือของ Resolve
+มี 3 แบบ:
+* **แบบ A — All-in-One PowerGrade (แนะนำ)** ใช้ DaviFilm All-in-One 2 โหนด คั่นด้วยเครื่องมือของ Resolve
+* **แบบ C — DCTL สีฟิล์ม v1.3 (Resolve Studio)** `01_DaviFilm_Input` → โหนดของ Resolve → `10_DaviFilm_FilmPrint`
 * **แบบ B — node แยก 9 โหนด** (แบบเดิม v1.0) อยู่ด้านล่าง
+
+> **ลากลงคลิปแล้วขึ้นเป็น node ทั้งชุด** = PowerGrade ใน Gallery ของ Resolve: สร้างครั้งเดียวตามขั้นด้านล่าง → Grab Still →
+> เก็บในอัลบั้ม PowerGrade → จากนั้นลาก still ไปวางบนคลิปไหนก็ได้ (หรือคลิกเมาส์กลาง) ได้ node พร้อมค่าทั้งหมดทันที ทุกโปรเจกต์
+> ไฟล์ `.drx` เป็นรูปแบบภายในของ Resolve ที่ไม่มีเอกสารเปิดเผย จึงต้อง Export จาก Resolve เอง (คลิกขวา still → Export)
 
 ---
 
@@ -67,6 +72,21 @@
 * Playback → **Render Cache → Smart** และคลิกขวาโหนด 06 → **Node Cache → On**
 * ระหว่างเกรดปิด *Enable Grain* ใน 06 แล้วค่อยเปิดตอนท้าย
 * ไทม์ไลน์ 4K: Playback → Timeline Proxy Resolution → Half (เกรนและ halation ปรับตามความละเอียดให้เอง ดูเหมือนเดิม)
+
+---
+
+## แบบ C — DCTL สีฟิล์ม v1.3 (Resolve Studio, GPU)
+
+| โหนด | ใส่อะไร |
+|---|---|
+| **01 DF INPUT** | Effects → ResolveFX Color → **DCTL** → DCTL List = `DaviFilm/01_DaviFilm_Input` → เลือก Camera |
+| **02–05** | เครื่องมือของ Resolve (balance, skin, window, creative) เหมือนแบบ A |
+| **06 DF FILM PRINT** | Effects → **DCTL** → `DaviFilm/10_DaviFilm_FilmPrint` → เลือก Film Stock, Development, Print Stock, Printer Lights |
+
+* halation / grain: ใส่ `DaviFilm_Halation` และ `DaviFilm_Grain` (DCTL) **ก่อน** โหนด 06 (ยังเป็น log อยู่)
+* Print Stock = *None* → โหนด 06 ส่งออกเป็น log → ต่อ `08_DaviFilm_Output` ถ้าอยากใช้ tone curve ธรรมดา
+* ผลสีตรงกับ All-in-One (Color Science = Physical Film) — ทดสอบใน `tests/test_tools.py`
+* บันทึกเป็น PowerGrade แบบเดียวกับขั้นที่ 4 ของแบบ A
 
 ---
 

@@ -1,0 +1,64 @@
+// =============================================================================
+//  DaviFilm FILM PRINT  (DWG / DI  ->  display)       physical film, one node
+//  The v1.3 film colour science of the OFX plug-in as a DCTL:
+//    camera negative  (layer sensitivities, D-log E curves, inter-layer effects,
+//                      dyes + orange mask, development: push / pull / bleach
+//                      bypass / ENR / cross process / flash)
+//    -> printer       (spectral printer lights, printer points: 12 = 1 stop)
+//    -> print stock   (2383, 2393, 3513DI, 3521XD, 2302 B&W, Frontier / Noritsu
+//                      lab scan, Endura / Crystal Archive / Multigrade paper,
+//                      slide projection)
+//    -> display.
+//  Input: DaVinci Wide Gamut / DaVinci Intermediate (put it after
+//  01 Input + your balance nodes).  Output: display (Rec.709 Gamma 2.4 ...),
+//  so it replaces 07 Film Look's colour + 08 Output.
+//  Print Stock "None" outputs the negative in DWG / DI: then follow it with
+//  08 Output.  Halation, bloom and grain: DaviFilm_Halation / DaviFilm_Grain
+//  before this node (or the OFX plug-in, which does it all in one).
+//  Same maths as the OFX plug-in's "Physical Film" colour science.
+// =============================================================================
+DEFINE_UI_PARAMS(uiStock, Film Stock, DCTLUI_COMBO_BOX, 11, { FP_S00, FP_S01, FP_S02, FP_S03, FP_S04, FP_S05, FP_S06, FP_S07, FP_S08, FP_S09, FP_S10, FP_S11, FP_S12, FP_S13, FP_S14, FP_S15, FP_S16, FP_S17, FP_S18, FP_S19, FP_S20, FP_S21, FP_S22, FP_S23, FP_S24, FP_S25, FP_S26, FP_S27, FP_S28, FP_S29, FP_S30, FP_S31, FP_S32, FP_S33, FP_S34, FP_S35, FP_S36, FP_S37, FP_S38, FP_S39, FP_S40, FP_S41, FP_S42, FP_S43, FP_S44, FP_S45, FP_S46, FP_S47, FP_S48, FP_S49, FP_S50, FP_S51 }, { DaviFilm Clean Neutral, DaviFilm DV-250D Daylight, DaviFilm DV-500T Tungsten Cine, DaviFilm DV-400 Portrait, DaviFilm DV-200 Golden, DaviFilm DV-100 Slide, DaviFilm DV-800 Night, DaviFilm Bleach Bypass, DaviFilm Cross Process, DaviFilm DV-400 Mono BW, Kodak Vision3 50D 5203, Kodak Vision3 250D 5207, Kodak Vision3 200T 5213, Kodak Vision3 500T 5219, Kodak Ektachrome 100D Reversal, Kodak Double-X 5222 BW, Kodak Portra 160, Kodak Portra 400, Kodak Portra 800, Kodak Ektar 100, Kodak Gold 200, Kodak UltraMax 400, Kodak ColorPlus 200, Kodak Ektachrome E100 Slide, Kodak Tri-X 400 BW, Kodak T-Max 400 BW, Fujifilm Eterna 500T, Fujifilm Eterna Vivid 500, Fujifilm Reala 500D, Fujifilm Pro 400H, Fujifilm Superia X-TRA 400, Fujifilm Fujicolor C200, Fujifilm Velvia 50 Slide, Fujifilm Provia 100F Slide, Fujifilm Acros 100 II BW, CineStill 800T, CineStill 50D, CineStill 400D, Lomography Color Negative 100, Lomography Color Negative 400, Lomography Color Negative 800, LomoChrome Purple, LomoChrome Metropolis, LomoChrome Turquoise, Lomography Berlin Kino 400 BW, Lomography Lady Grey 400 BW, Ilford HP5 Plus 400 BW, Ilford FP4 Plus 125 BW, Ilford Delta 3200 BW, Ilford Pan F Plus 50 BW, Ilford XP2 Super 400 BW, Harman Phoenix 200 })
+DEFINE_UI_PARAMS(uiProcess, Development, DCTLUI_COMBO_BOX, 0, { FP_D0, FP_D1, FP_D2, FP_D3, FP_D4, FP_D5, FP_D6, FP_D7, FP_D8, FP_D9 }, { Normal, Push 1, Push 2, Push 3, Pull 1, Pull 2, Bleach Bypass, Silver Retention ENR-CCE, Cross Process, Flashed Negative })
+DEFINE_UI_PARAMS(uiProcAmt, Development Strength, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiFilmExpo, Film Exposure, DCTLUI_SLIDER_FLOAT, 0.0, -3.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(uiFilmCon, Film Contrast, DCTLUI_SLIDER_FLOAT, 1.0, 0.5, 1.5, 0.01)
+DEFINE_UI_PARAMS(uiFilmSat, Film Color Density, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiWarmth, Camera Filter Warm-Cool, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiPrint, Print Stock, DCTLUI_COMBO_BOX, 1, { FP_P00, FP_P01, FP_P02, FP_P03, FP_P04, FP_P05, FP_P06, FP_P07, FP_P08, FP_P09, FP_P10, FP_P11 }, { None - Negative Only log out, Kodak Vision 2383, Kodak Vision Premier 2393, Fujifilm Eterna-CP 3513DI, Fujifilm 3521XD, Kodak 2302 BW Print, Lab Scan - Frontier style, Lab Scan - Noritsu style, Kodak Endura Paper, Fujifilm Crystal Archive Paper, Ilford Multigrade BW Paper, Slide Projection })
+DEFINE_UI_PARAMS(uiPrintExpo, Print Exposure Stops, DCTLUI_SLIDER_FLOAT, 0.0, -2.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiLightR, Printer Light Red, DCTLUI_SLIDER_FLOAT, 0.0, -24.0, 24.0, 1.0)
+DEFINE_UI_PARAMS(uiLightG, Printer Light Green, DCTLUI_SLIDER_FLOAT, 0.0, -24.0, 24.0, 1.0)
+DEFINE_UI_PARAMS(uiLightB, Printer Light Blue, DCTLUI_SLIDER_FLOAT, 0.0, -24.0, 24.0, 1.0)
+DEFINE_UI_PARAMS(uiPrintCon, Print Contrast, DCTLUI_SLIDER_FLOAT, 1.0, 0.6, 1.5, 0.01)
+DEFINE_UI_PARAMS(uiPrintBlack, Print Black Density, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiPrintRoll, Print Highlight Rolloff, DCTLUI_SLIDER_FLOAT, 0.0, -2.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(uiPrintSat, Print Saturation, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 2.0, 0.01)
+DEFINE_UI_PARAMS(uiPrintFlash, Print Flash, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiPrintProc, Print Process, DCTLUI_COMBO_BOX, 0, { FP_PP0, FP_PP1, FP_PP2 }, { Normal, Bleach Bypass, ENR-CCE })
+DEFINE_UI_PARAMS(uiPrintSilver, Print Silver Retention, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiToning, Toning, DCTLUI_COMBO_BOX, 0, { FP_T0, FP_T1, FP_T2, FP_T3, FP_T4 }, { None, Sepia, Selenium, Gold, Cyanotype })
+DEFINE_UI_PARAMS(uiToneAmt, Toning Amount, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(uiMono, Black and White, DCTLUI_CHECK_BOX, 0)
+DEFINE_UI_PARAMS(uiDisplay, Display, DCTLUI_COMBO_BOX, 0, { FP_DS0, FP_DS1, FP_DS2, FP_DS3, FP_DS4, FP_DS5 }, { Rec.709 Gamma 2.4, sRGB, Rec.709 Gamma 2.2, P3-D65 Gamma 2.6, Display P3, Rec.2020 Gamma 2.4 })
+DEFINE_UI_PARAMS(uiGamut, Gamut Compress, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+
+#include "DaviFilm_Core.h"
+#include "DaviFilm_Film.h"
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+    float3 lin = df_di_decode3(make_float3(p_R, p_G, p_B)) * _exp2f(uiFilmExpo);
+    int mono = uiMono != 0 ? 1 : 0;
+    float3 neg = df_fs_negative(lin, uiStock, uiProcess, uiProcAmt, uiFilmCon, uiFilmSat, uiWarmth, mono);
+    if (uiPrint == 0) return df_di_encode3(neg);           // negative only: follow with 08 Output
+    int pmono = (mono != 0 || df_fs_stock_kind(uiStock) == DF_FS_BW || df_fs_print_kind(uiPrint) == DF_FS_PK_BW) ? 1 : 0;
+    float psil = uiPrintProc == 1 ? uiPrintSilver : (uiPrintProc == 2 ? 0.45f * uiPrintSilver : 0.0f);
+    DFFilm f = df_fs_prepare(uiStock, uiProcess, uiProcAmt, uiFilmCon);
+    DFPrintRef ref = df_fs_print_ref(f, uiPrint);
+    float3 w = df_fs_print_with(f, ref, neg, uiPrint, make_float3(uiLightR, uiLightG, uiLightB), uiPrintExpo, uiPrintCon,
+                                uiPrintBlack, uiPrintRoll, uiPrintFlash, psil, pmono);
+    if (uiPrintSat != 1.0f) w = df_saturation(w, uiPrintSat);
+    w = df_toning(w, uiToning, uiToneAmt);
+    float3 o = df_mul(df_dwg_to_display(uiDisplay), w);
+    return df_output_encode(df_gamut_compress(o, uiGamut), uiDisplay);
+}

@@ -9,6 +9,17 @@
 | **DCTL** (`dctl/DaviFilm/`) | Resolve **Studio** | ทำงานบน GPU เร็วมาก, แก้โค้ดเองได้ |
 | **LUT .cube** (`luts/`) | ทุกเวอร์ชัน / ทุกโปรแกรม | เบาที่สุด (แต่ LUT ใส่ halation/grain ไม่ได้) |
 
+### ⭐ เวอร์ชัน 1.3 — สีฟิล์มแบบฟิล์มจริง (Physical Film)
+* **Color Science ใหม่**: จำลองฟิล์มทีละขั้นแบบแล็บ — ชั้นไวแสงของเนกาทีฟ → เส้นโค้ง D-log E → inter-layer effect →
+  สีย้อม + orange mask → **เครื่องพิมพ์แบบ spectral** (printer lights) → print stock → จอ ([อธิบายละเอียด](docs/FILM_SCIENCE.md))
+  ฟิล์มทั้ง 52 ตัวมีเอกลักษณ์ชัดขึ้น (500T เงาฟ้าไฮไลต์อุ่น, Ektar / Velvia สีจัด, Portra นุ่ม, LomoChrome สลับสีจริง ฯลฯ)
+* **Print ทำงานแบบฟิล์มจริง**: printer points (12 = 1 stop), auto timing, D-max / flash / rolloff ของ print,
+  **Print Process** ใหม่: Bleach Bypass / ENR-CCE ของฟิล์มพิมพ์ + Print Silver Retention, สแกน Frontier / Noritsu แบบ spectral
+* **DCTL ใหม่ `10_DaviFilm_FilmPrint`**: สีฟิล์ม v1.3 ทั้งระบบในโหนดเดียว (ฟิล์ม 52 + การล้าง + print 12 + จอ) ตรงกับ OFX
+* **เร็ว**: ค่าเริ่มต้น HD ~80 ms/เฟรมเท่า v1.2.1, Print Bleach Bypass จาก ~390 → ~80 ms/เฟรม
+* **ไฟล์ zip ลากใส่โฟลเดอร์ OFX เองได้** (`DaviFilm-OFX-DragIn`) + คู่มือภาษาไทย `HOW_TO_INSTALL_TH.txt`
+* อยากได้สีแบบเดิม: Color Science = **Classic DaviFilm (v1.2 look)**
+
 ### ⭐ เวอร์ชัน 1.2.1 — เล่นลื่นขึ้น
 * engine เร็วขึ้น: All-in-One ค่าเริ่มต้นที่ HD จาก ~95 → ~75 ms/เฟรม, 4K จาก ~400 → ~335 ms/เฟรม (เครื่องทดสอบ 4 threads รวมเวลา copy ภาพ)
   — halation, grain และพิกเซลที่ดำกว่าดำ (ค่าติดลบในฟุตเทจ log) ไม่ต้องคำนวณแบบเต็มอีกต่อไป, cache LUT ใหญ่ขึ้นสำหรับไทม์ไลน์หลายคลิป
@@ -130,7 +141,8 @@ Clean Neutral · DV-250D Daylight · DV-500T Tungsten Cine · DV-400 Portrait ·
 เสร็จแล้วเปิด Resolve → หน้า Color → Effects → หมวด **DaviFilm**
 
 ### A. OFX Plug-in แบบคัดลอกเอง (ใช้ได้ทั้ง Resolve Free และ Studio)
-ปิด Resolve แล้วคัดลอกโฟลเดอร์ `DaviFilm.ofx.bundle` ทั้งโฟลเดอร์ไปที่:
+ดาวน์โหลด **`DaviFilm-OFX-DragIn`** (มีโฟลเดอร์ Mac / Windows / Linux + คู่มือ `HOW_TO_INSTALL_TH.txt` ทีละขั้น)
+ปิด Resolve แล้วคัดลอกโฟลเดอร์ `DaviFilm.ofx.bundle` ของระบบตัวเองทั้งโฟลเดอร์ไปที่:
 
 | OS | ตำแหน่ง |
 |---|---|
@@ -140,7 +152,7 @@ Clean Neutral · DV-250D Daylight · DV-500T Tungsten Cine · DV-400 Portrait ·
 
 เปิด Resolve → หน้า **Color** → แผง **Effects** → หมวด **DaviFilm** → ลาก effect ลงบน node
 
-> macOS: ถ้าขึ้นว่าไฟล์ไม่ได้รับอนุญาต ให้รัน `xattr -dr com.apple.quarantine /Library/OFX/Plugins/DaviFilm.ofx.bundle`
+> macOS: ถ้าขึ้นว่าไฟล์ไม่ได้รับอนุญาต ให้รัน `sudo xattr -dr com.apple.quarantine /Library/OFX/Plugins/DaviFilm.ofx.bundle`
 
 ### B. DCTL (Resolve Studio)
 1. Resolve → **Project Settings → Color Management → Lookup Tables → Open LUT Folder**
@@ -148,6 +160,8 @@ Clean Neutral · DV-250D Daylight · DV-500T Tungsten Cine · DV-400 Portrait ·
 3. กด **Update Lists** (หรือเปิด Resolve ใหม่)
 4. หน้า Color → Effects → **ResolveFX Color → DCTL** → ลากลง node → ช่อง *DCTL List* เลือก `DaviFilm/…`
    (ต้องใช้ผ่าน effect "DCTL" เท่านั้นถึงจะมี slider ให้ปรับ — ถ้าใส่แบบ LUT จะได้ค่า default)
+5. สีฟิล์ม v1.3 ในโหนดเดียว: `01_DaviFilm_Input` (โหนดแรก เลือกกล้อง) → โหนดแก้สีของ Resolve → **`10_DaviFilm_FilmPrint`** (โหนดสุดท้าย)
+   — เลือก Film Stock, Development, Print Stock, Printer Lights ได้เหมือน OFX (ลาก DCTL จากแผง LUTs ใส่ node ได้เลยถ้าใช้ค่าเริ่มต้น)
 
 ### C. LUT (.cube)
 คัดลอกโฟลเดอร์ใน `LUTs/` ไปไว้ใน LUT folder เหมือนข้อ B แล้วคลิกขวาที่ node → LUT

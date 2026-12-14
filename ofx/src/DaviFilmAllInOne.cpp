@@ -435,6 +435,8 @@ public:
                 const int pproc = (int)v[PRINT_PROC];
                 const float psil = pproc == 1 ? f(PRINT_SILVER) : (pproc == 2 ? 0.45f * f(PRINT_SILVER) : 0.0f);
                 P.output.name = phys ? "print.phys" : "print";
+                // steep print curves (slides, bleach bypass): accept LUT error under 1 code value of 8 bits (smooth, invisible)
+                if (phys) P.output.tol = 4.0e-3f;
                 const DFFilm pf0 = df_fs_prepare(pStock, pProc, pAmt, pCon);
                 const DFPrintRef pref = df_fs_print_ref(pf0, print);
                 P.output.fn = [=](float3 d) {

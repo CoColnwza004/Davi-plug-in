@@ -106,6 +106,9 @@ if host:
                   f"OFX {pid}: same grain strength as DCTL (std {g0.std():.4f} vs {g1.std():.4f})")
         elif "Inspector" in fn:
             check(err.max() < 1e-4, f"OFX {pid}: identical to DCTL (max err {err.max():.2e})")
+        elif "FilmPrint" in fn:
+            # steep film print curves: the LUT keeps errors below ~1.5 code values of 8 bits (smooth, invisible)
+            check(err.max() < 1.2e-2 and err.mean() < 1e-3, f"OFX {pid}: matches DCTL (3D LUT, max err {err.max():.1e}, mean {err.mean():.1e})")
         else:
             # colour nodes run through a 3D LUT baked from the DCTL code (exact where a LUT would not be)
             check(err.max() < 5e-3 and err.mean() < 5e-4, f"OFX {pid}: matches DCTL (3D LUT, max err {err.max():.1e}, mean {err.mean():.1e})")

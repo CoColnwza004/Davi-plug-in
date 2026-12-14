@@ -32,6 +32,12 @@
 __DEVICE__ float df_fs_exp10(float x) { return _exp2f(x * DF_FS_LOG2_10); }
 __DEVICE__ float df_fs_log10(float x) { return _log2f(x) * 0.30103f; }
 __DEVICE__ float df_fs_softplus(float x) { return x > 20.0f ? x : _logf(1.0f + _expf(x)); }
+// max(x, 0) with the corner rounded over |x| < 0.15 (smooth, so LUTs interpolate it well)
+__DEVICE__ float df_fs_ramp(float x) {
+    if (x <= -0.15f) return 0.0f;
+    if (x >= 0.15f) return x;
+    return (x + 0.15f) * (x + 0.15f) / 0.6f;
+}
 
 // characteristic curve: straight line of slope gamma through dmid at x = 0 (grey),
 // soft toe down to dmin, soft shoulder up to dmax
@@ -72,7 +78,7 @@ __DEVICE__ float3 df_fs_curve(DFFilm f, float3 x) {
 __DEVICE__ float3 df_fs_silver(DFFilm f, float3 D) {
     if (f.silver <= 0.0f) return D;
     float mn = _fminf(f.dmin.x, _fminf(f.dmin.y, f.dmin.z));
-    return D + df_f3(f.silver * _fmaxf((D.x + D.y + D.z) / 3.0f - mn, 0.0f));
+    return D + df_f3(f.silver * df_fs_ramp((D.x + D.y + D.z) / 3.0f - mn));
 }
 
 // proc: 0 normal, 1..3 push, 4..5 pull, 6 bleach bypass, 7 silver retention, 8 cross, 9 flash
@@ -248,6 +254,11 @@ __DEVICE__ float3 df_fs_print_with(DFFilm f, DFPrintRef ref, float3 v, int pid, 
     pid = pid < 1 ? 1 : (pid >= DF_FS_NPRINT ? DF_FS_NPRINT - 1 : pid);
     int pk = (int)(df_fs_p(pid, 0) + 0.5f);
     float flare = df_fs_p(pid, 5);
+    if (f.kind == DF_FS_REV && pk != DF_FS_PK_BW) {     // slide (projected or scanned): the film itself is the picture
+        float3 o = df_fs_weigh(f, D, 2, f.dyes * 3 * DF_FS_NWL) * _exp2f(pexpo) + df_f3(flare);
+        if (mono != 0) o = df_f3(df_luma_dwg(o));
+        return o;
+    }
     if (pk == DF_FS_PK_SCAN) {                  // lab scanner: narrow band densities, inverted per channel
         float3 sd = df_fs_log3(df_fs_weigh(f, D, 1, 0)) * -1.0f;
         float3 x = (sd - ref.a) / ref.b;
@@ -264,11 +275,6 @@ __DEVICE__ float3 df_fs_print_with(DFFilm f, DFPrintRef ref, float3 v, int pid, 
         return df_mul(df_m3(0.56276746f, 0.32351659f, 0.11371596f, 0.07775464f, 0.74957735f, 0.17266802f,
                             0.06466920f, 0.19199869f, 0.74333211f), y);           // Rec.709 -> DWG
     }
-    if (f.kind == DF_FS_REV && pk != DF_FS_PK_BW) {     // projected slide: the film itself is the picture
-        float3 o = df_fs_weigh(f, D, 2, f.dyes * 3 * DF_FS_NWL) * _exp2f(pexpo) + df_f3(flare);
-        if (mono != 0) o = df_f3(df_luma_dwg(o));
-        return o;
-    }
     int wb = pid * 3 * DF_FS_NWL;
     float3 E = df_fs_weigh(f, D, 0, wb);
     float3 Eg = ref.a;
@@ -283,9 +289,9 @@ __DEVICE__ float3 df_fs_print_with(DFFilm f, DFPrintRef ref, float3 v, int pid, 
     float3 Dv = make_float3(df_fs_hd(x.x, df_fs_p(pid, 6) * pcon, 0.0f, aim, (df_fs_p(pid, 9) - pdmin) * kb, toe, sh),
                             df_fs_hd(x.y, df_fs_p(pid, 7) * pcon, 0.0f, aim, (df_fs_p(pid, 10) - pdmin) * kb, toe, sh),
                             df_fs_hd(x.z, df_fs_p(pid, 8) * pcon, 0.0f, aim, (df_fs_p(pid, 11) - pdmin) * kb, toe, sh));
-    Dv = Dv + make_float3(_fmaxf(Dv.x - aim, 0.0f), _fmaxf(Dv.y - aim, 0.0f), _fmaxf(Dv.z - aim, 0.0f)) * (0.3f * black);   // deeper / lifted blacks
+    Dv = Dv + make_float3(df_fs_ramp(Dv.x - aim), df_fs_ramp(Dv.y - aim), df_fs_ramp(Dv.z - aim)) * (0.3f * black);   // deeper / lifted blacks
     if (mono != 0 || pk == DF_FS_PK_BW) Dv = df_f3((Dv.x + Dv.y + Dv.z) / 3.0f);
-    float sil = psilver * 0.6f * _fmaxf((Dv.x + Dv.y + Dv.z) / 3.0f - aim, 0.0f);   // silver kept where the print is dense
+    float sil = psilver * 0.6f * df_fs_ramp((Dv.x + Dv.y + Dv.z) / 3.0f - aim);   // silver kept where the print is dense
     if (pk == DF_FS_PK_BW) return df_f3(df_fs_exp10(-(Dv.x + sil)) + flare);
     float3 dye = make_float3(df_fs_tab(1, pid, 0, Dv.x), df_fs_tab(1, pid, 1, Dv.y), df_fs_tab(1, pid, 2, Dv.z));
     float3 o = df_f3(flare);

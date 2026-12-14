@@ -202,10 +202,12 @@ struct DFLut3D {
         dfParallel(m * m, [&](int bg) {
             int g = bg % m, b = bg / m, cnt = 0;
             for (int r = 0; r < m; r++) {
-                // test points: cell centre + 2 points on the main diagonal (where greys live)
+                // test points: the cell centre (largest interpolation error of a smooth function);
+                // cells on / next to the grey axis also test 2 points along the diagonal
                 static const float pts[3][3] = {{0.5f, 0.5f, 0.5f}, {0.25f, 0.3f, 0.2f}, {0.75f, 0.7f, 0.8f}};
+                const int np = (std::abs(r - g) <= 2 && std::abs(g - b) <= 2) ? 3 : 1;
                 bool isBad = false;
-                for (int k = 0; k < 3 && !isBad; k++) {
+                for (int k = 0; k < np && !isBad; k++) {
                     float3 c = make_float3(lo + (r + pts[k][0]) * step, lo + (g + pts[k][1]) * step, lo + (b + pts[k][2]) * step);
                     float3 e = post(f(c)), a = post(apply(c));
                     float err = std::max(std::fabs(e.x - a.x), std::max(std::fabs(e.y - a.y), std::fabs(e.z - a.z)));

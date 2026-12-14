@@ -36,12 +36,17 @@ Input (กล้อง Log) → White Balance → Contrast → RGB Mixer → Col
 | **4. RGB Mixer** | Red/Green/Blue from R/G/B (9 ค่า), Preserve Brightness, Offset R/G/B, Contrast R/G/B, Monochrome | แยก / ผสมช่องสี RGB |
 | **5. Color Separation** | Hue / Sat / Lum ของ แดง, เหลือง-ผิว, เขียว, ฟ้า, น้ำเงิน, ม่วง + Global Saturation | ปรับสีทีละช่วงสี |
 | **6. Tone** | Shadow / Midtone / Highlight Hue + Amount, Balance, Fade, Saturation, Vibrance, Color Density | ทำโทน (split toning), ดำแบบ matte |
-| **7. Film Negative + Development** | Negative Film Stock (52 แบบ), Development (10 แบบ), Development Strength, Look Strength, Film Exposure, Film Contrast, Film Saturation, Negative Warmth | ฟิล์มที่ใส่กล้อง + วิธีล้าง — สี, คอนทราสต์, เกรน และ halation ของฟิล์มแต่ละตัวมาด้วยอัตโนมัติ |
-| **8. Print** | Print Stock (11 แบบ + None), Print Exposure, Printer Light R/G/B, Print Contrast, Print Black Density, Print Highlight Rolloff, Print Saturation, Print Flash, Toning + Amount, Print Strength | ฟิล์มพิมพ์ / การสแกน ที่เปลี่ยนเนกาทีฟเป็นภาพบนจอ (ต้องเปิด Output) |
+| **7. Film Negative + Development** | **Color Science** (Physical Film v1.3 / Classic v1.2), Negative Film Stock (52 แบบ), Development (10 แบบ), Development Strength, Look Strength, Film Exposure, Film Contrast (gamma), Film Color Density, Camera Filter Warm-Cool | ฟิล์มที่ใส่กล้อง + วิธีล้าง — สี, คอนทราสต์, เกรน และ halation ของฟิล์มแต่ละตัวมาด้วยอัตโนมัติ |
+| **8. Print** | Print Stock (11 แบบ + None), Print Exposure, Printer Light R/G/B, Print Contrast, Print Black Density, Print Highlight Rolloff, Print Saturation, Print Flash, **Print Process** (Normal / Bleach Bypass / ENR-CCE), **Print Silver Retention**, Toning + Amount, Print Strength | ฟิล์มพิมพ์ / การสแกน ที่เปลี่ยนเนกาทีฟเป็นภาพบนจอ (ต้องเปิด Output) |
 | **9. Halation** | Amount, Radius (% ของความกว้างภาพ), Threshold (stop เหนือเทา 18%), Hue, Saturation | แสงเรืองสีแดง-ส้มรอบจุดสว่าง — ความแรงคูณตามฟิล์ม (CineStill ≈ 3 เท่า) ระยะคูณตามขนาดฟิล์ม |
 | **10. Bloom** | Amount, Radius, Threshold | แสงฟุ้งสีขาวรอบจุดสว่าง (ค่าเริ่มต้นปิดไว้ = 0) |
 | **11. Grain** | Amount, **Film Format**, Color, Shadow Bias, Seed, Animate Grain | เกรนฟิล์ม: ขนาดและความแรงมาจากฟิล์ม + ขนาดฟิล์ม (Super 8 … IMAX) + ความละเอียดภาพ เปลี่ยนลายทุกเฟรมอัตโนมัติ |
 | **12. Output** | Enable Output, Display, Display Curve, Output Contrast, Mid Grey Level, Black Toe, White Point, Output Saturation, Hue Preserve, Gamut Compress | คืนจาก Log เป็นสีปกติสำหรับจอ (Display Curve ใช้เมื่อ Print Stock = None) ถ้าปิด *Enable Output* โหนดจะส่งออกเป็น DaVinci Intermediate (log) |
+
+## Color Science: Physical Film (v1.3)
+ค่าเริ่มต้นของ v1.3 จำลองฟิล์มทีละขั้นแบบแล็บจริง (รายละเอียด: [FILM_SCIENCE.md](FILM_SCIENCE.md)):
+เนกาทีฟ (ความไวแสง 3 ชั้น, เส้นโค้ง D-log E, inter-layer effect, สีย้อม + orange mask, การล้าง) → เครื่องพิมพ์ (แสง printer แบบ spectral, printer points) → ฟิล์มพิมพ์ / สแกน / กระดาษ / ฉายสไลด์ → จอ
+โปรเจกต์เก่าที่อยากได้สีแบบ v1.2 ให้เลือก **Color Science = Classic DaviFilm (v1.2 look)**
 
 ## ปรับ Print อย่างไร
 | ตัวปรับ | ผล |
@@ -52,7 +57,9 @@ Input (กล้อง Log) → White Balance → Contrast → RGB Mixer → Col
 | **Print Black Density** | + ดำลึกขึ้น · − ดำยกแบบซีด (faded) |
 | **Print Highlight Rolloff** | + ไฮไลต์นุ่มและเก็บรายละเอียดได้ยาวขึ้น · − ไฮไลต์แข็ง สว่างจัด (กลางภาพและเงาไม่เปลี่ยน) |
 | **Print Saturation** | ความอิ่มสีของ print |
-| **Print Flash** | pre-flash ทำให้ดำเป็นสีน้ำนม |
+| **Print Flash** | pre-flash ของฟิล์มพิมพ์: ไฮไลต์นุ่มและเทาลง, สีในไฮไลต์จางลง |
+| **Print Process** | Bleach Bypass / ENR-CCE ของ *ฟิล์มพิมพ์* (เก็บเงินไว้ใน print) = ดำลึกขึ้น สีน้อยลง คอนทราสต์มากขึ้น — คนละอย่างกับ Development ของเนกาทีฟ |
+| **Print Silver Retention** | เก็บเงินไว้มากแค่ไหน (ENR / CCE ของแล็บจริงเก็บบางส่วน) |
 | **Toning** | Sepia / Selenium / Gold / Cyanotype (เห็นชัดที่สุดกับขาวดำ) |
 | **Print Strength** | 0 = เส้นโค้งจอธรรมดา · 1 = print เต็ม |
 

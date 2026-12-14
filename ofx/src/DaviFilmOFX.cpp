@@ -24,11 +24,17 @@
 
 #include "dctl_compat.h"
 #include "DaviFilm_Core.h"
+#include "DaviFilm_Film.h"
 #include "df_nodes.inc"
 #include "df_engine.h"
 #include "DaviFilmOFX.h"
 
 namespace {
+
+// the display a node encodes for (its "Display" menu), or -1
+template <class T> auto nodeDisplayImpl(const T& n, int) -> decltype((int)n.uiDisplay) { return (int)n.uiDisplay; }
+template <class T> int nodeDisplayImpl(const T&, long) { return -1; }
+template <class T> int nodeDisplay(const T& n, int) { return nodeDisplayImpl(n, 0); }
 
 // ---------------------------------------------------------------------------
 //  the spatial DCTL nodes mapped onto the engine
@@ -166,10 +172,29 @@ private:
             // colour-only node: one 3D LUT lookup per pixel (exact where a LUT is not accurate)
             DFStage st;
             st.name = N::file();
-            st.fn = [node](float3 c) mutable { return node.transform(0, 0, 0, 0, c.x, c.y, c.z); };
             node.key(st.key);
-            auto lut = luts_.get(0, st);
-            renderPixels(args, [&](int, int, int, int, float3 c) { return dfLutOr(*lut, c, st.fn); });
+            const int disp = nodeDisplay(node, 0);
+            if (disp >= 0) {
+                // display-referred node: the LUT holds display-LINEAR light (smooth near black),
+                // encoded per pixel afterwards - gamma-encoded values interpolate badly in the shadows
+                st.fn = [node, disp](float3 c) mutable {
+                    float3 o = node.transform(0, 0, 0, 0, c.x, c.y, c.z);
+                    return make_float3(df_display_decode(o.x, disp), df_display_decode(o.y, disp), df_display_decode(o.z, disp));
+                };
+                st.encode = disp;
+                st.gamut = 0.0f;
+                auto lut = luts_.get(0, st);
+                const DFEncoder enc(disp, 0.0f);
+                auto exact = [node](float3 c) mutable { return node.transform(0, 0, 0, 0, c.x, c.y, c.z); };
+                renderPixels(args, [&](int, int, int, int, float3 c) {
+                    float3 o;
+                    return lut->lookup(c, o) ? enc(o) : exact(c);
+                });
+            } else {
+                st.fn = [node](float3 c) mutable { return node.transform(0, 0, 0, 0, c.x, c.y, c.z); };
+                auto lut = luts_.get(0, st);
+                renderPixels(args, [&](int, int, int, int, float3 c) { return dfLutOr(*lut, c, st.fn); });
+            }
         } else {
             renderPixels(args, [&](int x, int y, int w, int h, float3 c) { return node.transform(w, h, x, y, c.x, c.y, c.z); });
         }

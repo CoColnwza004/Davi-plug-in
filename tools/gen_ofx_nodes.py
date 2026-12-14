@@ -42,7 +42,7 @@ def parse(path):
             p["min"], p["max"] = a[4], a[5]
         params.append(p)
     body = UI_RE.sub("", src)
-    body = body.replace('#include "DaviFilm_Core.h"', "")
+    body = body.replace('#include "DaviFilm_Core.h"', "").replace('#include "DaviFilm_Film.h"', "")   # included once, globally
     # header comment of the DCTL -> plug-in description
     desc = []
     for line in src.splitlines():

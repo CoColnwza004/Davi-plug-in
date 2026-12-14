@@ -17,6 +17,7 @@ NODE_TH = {
  "07_DaviFilm_FilmLook": "จำลองฟิล์ม + halation + bloom + grain + โหมดดูผล",
  "08_DaviFilm_Output": "คืนจาก log เป็นสีปกติ: tone mapping + gamut mapping + encode ตามจอ",
  "09_DaviFilm_Inspector": "เครื่องมือดูภาพ: false color, greyscale, zebra, clipping (ปิดก่อน render)",
+ "10_DaviFilm_FilmPrint": "สีฟิล์ม v1.3 ทั้งระบบในโหนดเดียว (DWG/DI → จอ): เนกาทีฟ 52 ตัว + การล้าง → printer lights → print 12 แบบ — ตรงกับ All-in-One (Physical Film) ดู FILM_SCIENCE.md",
  "DaviFilm_Grain": "Film grain แยกเดี่ยว (เข้า-ออก DWG/DI)",
  "DaviFilm_Halation": "Halation + bloom แยกเดี่ยว (เข้า-ออก DWG/DI)",
  "DaviFilm_RapidGrade": "ทุกอย่างใน node เดียว: กล้อง Log → film look → จอ",
@@ -60,6 +61,24 @@ for a, an in (("R", "แดง"), ("G", "เขียว"), ("B", "น้ำเ�
 for k, n in (("R", "แดง"), ("Y", "เหลือง/ผิว"), ("G", "เขียว"), ("C", "ฟ้า"), ("B", "น้ำเงิน"), ("M", "ม่วง")):
     P_TH[f"ui{k}H"] = f"หมุน hue ของสี{n} (องศา)"; P_TH[f"ui{k}S"] = f"ความอิ่มสี{n}"; P_TH[f"ui{k}L"] = f"ความสว่างสี{n} (stop)"
 
+# node-specific descriptions (same parameter name, different meaning)
+P_NODE = {"10_DaviFilm_FilmPrint": {
+ "uiStock": "ฟิล์มที่ใส่กล้อง (เนกาทีฟ / สไลด์ / ขาวดำ)",
+ "uiProcess": "การล้างฟิล์ม: push / pull / bleach bypass / ENR / cross / flash",
+ "uiProcAmt": "ความแรงของการล้าง (ใช้กับ bleach bypass / ENR / cross / flash)",
+ "uiFilmExpo": "แสงที่เข้าฟิล์ม หน่วย stop", "uiFilmCon": "gamma ของเนกาทีฟ (ความแรงของการล้าง)",
+ "uiFilmSat": "การแยกสีของเนกาทีฟ (inter-layer): 0 = ขาวดำ, 1 = ตามฟิล์ม",
+ "uiWarmth": "เหมือนฟิลเตอร์ 85 / 80 หน้าเลนส์: + อุ่น, − เย็น",
+ "uiPrint": "ฟิล์มพิมพ์ / การสแกน / กระดาษ / ฉายสไลด์ · None = ส่งเนกาทีฟออกเป็น DWG/DI (ต่อด้วย 08 Output)",
+ "uiPrintExpo": "+ = print สว่างขึ้น (ไฟเครื่องพิมพ์)",
+ "uiLightR": "printer point (12 = 1 stop): + แดงขึ้น, − ฟ้า", "uiLightG": "+ เขียวขึ้น, − ม่วงแดง", "uiLightB": "+ น้ำเงินขึ้น, − เหลือง",
+ "uiPrintCon": "ความชันของ print", "uiPrintBlack": "+ ดำลึก, − ดำซีด", "uiPrintRoll": "+ ไฮไลต์นุ่มยาวขึ้น",
+ "uiPrintSat": "ความอิ่มสีของ print", "uiPrintFlash": "pre-flash ของฟิล์มพิมพ์: ไฮไลต์นุ่มและเทาลง",
+ "uiPrintProc": "bleach bypass / ENR ของฟิล์มพิมพ์: ดำลึก สีน้อยลง", "uiPrintSilver": "เก็บเงินไว้ใน print มากแค่ไหน",
+ "uiToning": "toning ของ print (เห็นชัดกับขาวดำ)", "uiToneAmt": "ความแรงของ toning",
+ "uiMono": "ทำทั้งระบบเป็นขาวดำ",
+}}
+
 out = ["# DaviFilm — คู่มือพารามิเตอร์ทุก node", "",
        "_ไฟล์นี้สร้างอัตโนมัติจาก `tools/gen_param_docs.py` (อ่านค่าจาก DCTL โดยตรง) — ชื่อพารามิเตอร์ใน OFX ตรงกับใน DCTL_", ""]
 for fn in sorted(f for f in os.listdir(D) if f.endswith(".dctl")):
@@ -75,7 +94,7 @@ for fn in sorted(f for f in os.listdir(D) if f.endswith(".dctl")):
             dflt = "เปิด" if int(p["default"]) else "ปิด"; rng = "เปิด/ปิด"
         else:
             dflt = p["default"]; rng = f"{p['min']} … {p['max']}"
-        out.append(f"| {p['label']} | {dflt} | {rng} | {P_TH.get(p['name'], '')} |")
+        out.append(f"| {p['label']} | {dflt} | {rng} | {P_NODE.get(base, {}).get(p['name'], P_TH.get(p['name'], ''))} |")
     out.append("")
 open(os.path.join(ROOT, "docs", "NODES.md"), "w").write("\n".join(out))
 print("docs/NODES.md written")

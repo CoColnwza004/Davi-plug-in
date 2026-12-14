@@ -169,6 +169,16 @@ check(e.max() < 6e-3, f"every section changed (no halation / bloom / grain): max
 e = np.abs(aio(CHART, **SET_O) - chain(CHART, **SET_D))
 check(e.mean() < 4e-3, f"every section changed, with halation + bloom: mean err {e.mean():.5f}")
 
+# 01 Input -> 10 Film Print (physical film DCTL) == All-in-One physical colour science
+fp_in = dctl("01_DaviFilm_Input.dctl", CHART)
+for o_kw, d_kw in ((dict(), dict()),
+                   (dict(stock=13, process=6, print=1, printProcess=1), dict(uiStock=13, uiProcess=6, uiPrint=1, uiPrintProc=1)),
+                   (dict(stock=17, print=6, printerRed=4, printBlack=0.5), dict(uiStock=17, uiPrint=6, uiLightR=4, uiPrintBlack=0.5)),
+                   (dict(stock=32, print=11), dict(uiStock=32, uiPrint=11)),
+                   (dict(stock=24, print=10, filmContrast=1.2), dict(uiStock=24, uiPrint=10, uiFilmCon=1.2))):
+    e = np.abs(aio(CHART, grainOn=0, halOn=0, bloomOn=0, **o_kw) - ti.read_pfm(dctl("10_DaviFilm_FilmPrint.dctl", fp_in, **d_kw)))
+    check(e.max() < 1.2e-2 and e.mean() < 2e-3, f"Film Print DCTL == All-in-One physical film {o_kw}: max err {e.max():.4f}, mean {e.mean():.5f}")
+
 # =============================================================================
 section("B1 Input (camera log -> working space) + exposure")
 # =============================================================================
@@ -527,7 +537,7 @@ check(np.abs(step(v, 6) - [0.05, 0.05, 0.25]).max() < 0.02 and patch(v, RED)[0] 
 section("D  Separate nodes, Grain / Halation, RapidGrade")
 # =============================================================================
 ids = [l.split()[0] for l in subprocess.run([HOST, "list"], capture_output=True, text=True, check=True).stdout.splitlines()]
-check(len(ids) == 13 and AIO in ids, f"{len(ids)} plug-ins registered (All-in-One + RapidGrade + 11 PowerGrade nodes)")
+check(len(ids) == 14 and AIO in ids, f"{len(ids)} plug-ins registered (All-in-One + RapidGrade + 12 PowerGrade nodes)")
 rg = ofx("com.davifilm.DaviFilm_RapidGrade", CHART, uiGrainAmt=0)
 rd = ti.read_pfm(dctl("DaviFilm_RapidGrade.dctl", CHART, uiGrainAmt=0))
 check(np.abs(rg - rd).mean() < 2e-3, f"RapidGrade == its DCTL (mean err {np.abs(rg - rd).mean():.5f})")
