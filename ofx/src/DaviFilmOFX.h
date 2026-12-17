@@ -9,6 +9,11 @@
 #include "dctl_compat.h"
 #include "df_engine.h"
 
+// Metal render (DaVinci Resolve on macOS)
+#if defined(__APPLE__) && !defined(DF_HAS_METAL)
+#define DF_HAS_METAL 1
+#endif
+
 #define DF_VERSION_MAJOR 1
 #define DF_VERSION_MINOR 2
 
@@ -40,7 +45,7 @@ public:
 protected:
     // run the DaviFilm engine on the source clip
     void renderPipe(const OFX::RenderArguments& args, const DFPipe& P);
-#ifdef __APPLE__
+#ifdef DF_HAS_METAL
     // the same with the host's Metal images (GPU kernels, or the CPU engine on copies)
     void renderPipeMetal(const OFX::RenderArguments& args, const DFPipe& P);
 #endif

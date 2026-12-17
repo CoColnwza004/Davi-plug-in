@@ -9,6 +9,14 @@
 | **DCTL** (`dctl/DaviFilm/`) | Resolve **Studio** | ทำงานบน GPU เร็วมาก, แก้โค้ดเองได้ |
 | **LUT .cube** (`luts/`) | ทุกเวอร์ชัน / ทุกโปรแกรม | เบาที่สุด (แต่ LUT ใส่ halation/grain ไม่ได้) |
 
+### ⭐ เวอร์ชัน 1.4.2 — Mac: ประมวลผลบน GPU (Metal) เล่นลื่นแม้ใส่ปลั๊กอินอื่นด้วย
+* **บน Mac (Apple Silicon M1–M4 / Intel)** DaVinci Resolve ส่งภาพให้ DaviFilm บน GPU โดยตรง: ไม่ต้อง copy ภาพจาก GPU → CPU → GPU
+  ทุกเฟรม และไม่แย่ง CPU กับปลั๊กอินตัวอื่นอีกต่อไป — งานต่อพิกเซล (เกรด, halation, bloom, ฟิล์ม, เกรน, print, จอ) รันบน GPU ทั้งหมด
+* ใช้กับ **All-in-One, RapidGrade, Film Look, Halation, Grain, Output** · CPU ยังสร้าง LUT เฉพาะตอนเปลี่ยนค่า (เหมือนเดิม)
+* สวิตช์ใหม่ **GPU Acceleration (Metal)** ในหมวด View (เปิดไว้เป็นค่าเริ่มต้น) — ปิดเมื่ออยากได้สีที่คำนวณสูตรเต็มทุกพิกเซลบน CPU
+  (ต่างกันเฉพาะสีอิ่มจัดสุดขอบ gamut ไม่กี่พิกเซล); View อื่นที่ไม่ใช่ Final (false colour, split ...) ใช้ CPU อัตโนมัติ
+* ภาพเหมือนเดิม: kernel ของ GPU ถูกทดสอบเทียบกับ engine CPU ทุกครั้งที่ build (บน GPU ของ Mac จริงใน CI) · Windows / Linux เหมือน v1.4.1
+
 ### ⭐ เวอร์ชัน 1.4.1 — เบาลง เล่นลื่นขึ้น (ฟังก์ชันและสีเหมือนเดิมทุกอย่าง)
 * **ต่อเฟรม**: All-in-One ค่าเริ่มต้น HD ~79 → **~55 ms** (เร็วขึ้น ~30%), 4K ~330 → ~260 ms, RapidGrade HD ~82 → ~62 ms
 * **ตอนเลื่อน slider / เปลี่ยนฟิล์ม** (ต้องสร้าง LUT ใหม่): Print ~159 → **~110 ms**, Film ~121 → **~73 ms**,

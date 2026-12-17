@@ -28,7 +28,7 @@
 #include "df_nodes.inc"
 #include "df_engine.h"
 #include "DaviFilmOFX.h"
-#ifdef __APPLE__
+#ifdef DF_HAS_METAL
 #include "df_gpu.h"
 #include "df_metal.h"
 #endif
@@ -275,7 +275,7 @@ void dfDescribeCommon(OFX::ImageEffectDescriptor& desc, const char* label, const
 }
 
 void dfDescribeGpu(OFX::ImageEffectDescriptor& desc) {
-#ifdef __APPLE__
+#ifdef DF_HAS_METAL
     // a host without Metal render ignores it (DaVinci Resolve then passes Metal buffers)
     desc.setSupportsMetalRender(true);
 #else
@@ -346,7 +346,7 @@ void DFFrameIO::writeRow(int yTop, const float3* row) const {
 }
 
 void DFEffectBase::renderPipe(const OFX::RenderArguments& args, const DFPipe& P) {
-#ifdef __APPLE__
+#ifdef DF_HAS_METAL
     if (args.isEnabledMetalRender) { renderPipeMetal(args, P); return; }
 #endif
     DFProfile prof;
@@ -358,7 +358,7 @@ void DFEffectBase::renderPipe(const OFX::RenderArguments& args, const DFPipe& P)
              [&io](int y, const float3* row) { io.writeRow(y, row); });
 }
 
-#ifdef __APPLE__
+#ifdef DF_HAS_METAL
 // ---------------------------------------------------------------------------
 //  Metal images (DaVinci Resolve on macOS): the frame stays on the GPU
 // ---------------------------------------------------------------------------

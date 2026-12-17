@@ -141,3 +141,13 @@ build/bench/engine_bench 10 [ภาพ.pfm]
 - ใช้ **Proxy / Optimized Media** หรือลด Timeline Proxy Resolution เป็น Half/Quarter
 - ปิด Grain / Halation ระหว่างเกรด แล้วเปิดตอน render
 - DaVinci Resolve **Studio**: ใช้ DCTL (รันบน GPU) แทน OFX จะลื่นที่สุด
+
+v1.4.2 — GPU (Metal) บน macOS:
+* `ofx/src/df_gpu_kernels.h` คือ kernel ต่อพิกเซลของ engine (เกรด → พลังงาน halation/bloom ลง grid → box blur 3 รอบ
+  → ฟิล์ม → เกรน → output → ตาราง encode จอ) เขียนครั้งเดียว compile ได้ทั้ง Metal (ตอน runtime ใน Resolve) และ C++
+* `tests/gpu_test.cpp` (CI ทุก OS): รัน kernel แบบ emulate บน CPU เทียบกับ `dfRender` 10 กรณี (halation core, bloom,
+  gate weave + flicker, เกรน mono / สีเต็ม, RapidGrade energy LUT, ไม่มี output ฯลฯ) — ต่างไม่เกิน ~0.002;
+  บน macOS รันบน GPU จริงเทียบผล emulate อีกชั้น + วัดความเร็ว UHD CPU vs GPU
+* บน GPU ทุก stage สีใช้ LUT 65³ เสมอ (CPU คำนวณสูตรเต็มใน cell ที่ LUT ไม่แม่น): ภาพจริงต่าง > 1/255 แค่ 0–0.04% ของพิกเซล
+  (สีอิ่มจัดมาก) — ปิด **GPU Acceleration (Metal)** ถ้าต้องการสูตรเต็ม
+
