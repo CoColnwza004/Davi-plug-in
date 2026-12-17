@@ -85,6 +85,7 @@ struct DFPipe {
     bool legend = true; float zebraHi = 95.0f, zebraLo = 3.0f;
     bool inspectBeforeGrain = false;         // measuring views ignore the grain
     DFStage beforeOut;                       // split view 'before' output (default: the output stage)
+    bool gpu = true;                         // the GPU (Metal) may render it when the host offers GPU images
 };
 
 // ---------------------------------------------------------------------------
@@ -109,6 +110,10 @@ public:
         if (!(o.x >= 0.0f && o.y >= 0.0f && o.z >= 0.0f)) o = df_gamut_compress(o, gamut_);   // (no-op otherwise)
         return make_float3(enc(o.x), enc(o.y), enc(o.z));
     }
+
+    // the shared table of a display (GPU path: same table on the GPU)
+    static const float* tableFor(int disp) { return table(disp); }
+    static const int kTableSize = 60 * 256 + 4;
 
 private:
     static constexpr float kMin = 8.67361738e-19f;              // 2^-60
@@ -255,12 +260,17 @@ public:
     // key = frame seed; slot = colour layer 0..3.  The layers of one frame read the SAME plate rows
     // at x offsets 1/4 plate apart (independent noise, and the 4 layers share one row in the CPU
     // cache instead of reading 4 random rows of the 25 MB plates per picture row)
-    Layer layer(int y, unsigned key, float rough = 0.45f, int slot = 0) const {
+    // where a layer reads the plates: x offsets (per colour layer) and row offsets (per frame)
+    static void offsets(unsigned key, int slot, int& axo, int& ayo, int& bxo, int& byo) {
         unsigned h1 = df_hash_u(key * 2654435761u + 0x68e31da4u);
         unsigned h2 = df_hash_u(h1 ^ 0xb5297a4du);
         unsigned h3 = df_hash_u(h2 + 0x1b56c4e9u);
-        const int axo = (int)((h1 + (unsigned)slot * (NA / 4)) & (NA - 1)), ayo = (int)((h1 >> 16) & (NA - 1));
-        const int bxo = (int)((h2 % NB + (unsigned)slot * (NB / 4)) % NB), byo = (int)(h3 % NB);
+        axo = (int)((h1 + (unsigned)slot * (NA / 4)) & (NA - 1)); ayo = (int)((h1 >> 16) & (NA - 1));
+        bxo = (int)((h2 % NB + (unsigned)slot * (NB / 4)) % NB); byo = (int)(h3 % NB);
+    }
+    Layer layer(int y, unsigned key, float rough = 0.45f, int slot = 0) const {
+        int axo, ayo, bxo, byo;
+        offsets(key, slot, axo, ayo, bxo, byo);
         Layer L{&A_[(size_t)((y + ayo) & (NA - 1)) * NA], &B_[(size_t)((y + byo) % NB) * NB], axo, bxo, 0.0f, 0.0f, 0.0f};
         weights(rough, L.wa, L.wb, L.k);
         return L;
@@ -269,6 +279,9 @@ public:
         Layer L = layer(y, key);
         for (int x = 0; x < W; x++) out[x] = L.at(x);
     }
+
+    const float* plateA() const { return A_.data(); }
+    const float* plateB() const { return B_.data(); }
 
 private:
     // seamless df_value_noise(): the lattice wraps every n pixels
@@ -314,6 +327,8 @@ public:
         int i = (int)u;
         return t_[i] + (t_[i + 1] - t_[i]) * (u - (float)i);
     }
+
+    const float* data() const { return t_; }
 
 private:
     static constexpr float kLo = -16.0f, kHi = 16.0f;
@@ -500,6 +515,33 @@ struct DFStageEval {
 };
 
 // ---------------------------------------------------------------------------
+//  halation / bloom blur geometry of a frame (shared by the CPU and GPU paths)
+// ---------------------------------------------------------------------------
+struct DFFxGeom {
+    bool hal = false, core = false, bloom = false;
+    int f = 1, fc = 1;                   // grid reduction of halation + bloom, of the halation core
+    float sh = 0.0f, sb = 0.0f;          // gaussian sigma (full resolution pixels)
+};
+inline DFFxGeom dfFxGeom(const DFPipe& P, int W) {
+    DFFxGeom g;
+    g.hal = P.halOn; g.bloom = P.bloomOn; g.core = P.halOn && P.halCore > 0.0f;
+    if (!g.hal && !g.bloom) return g;
+    g.sh = P.halRad * 0.01f * (float)W * 0.40825f;     // spiral R -> gaussian sigma
+    g.sb = P.bloomRad * 0.01f * (float)W * 0.40825f;
+    // both grids use the same reduction so they share the row grouping
+    g.f = DFBlurGrid::factorFor(P.halOn ? g.sh : g.sb);
+    if (P.halOn && P.bloomOn) g.f = std::min(DFBlurGrid::factorFor(g.sh), DFBlurGrid::factorFor(g.sb));
+    if (g.core) {
+        // own (finer) grid; its factor divides f so row groups of the energy pass never share a grid row
+        // (a gaussian of >= 0.75 grid cells still samples smoothly with the bilinear read-back)
+        int fc = g.f;
+        while (fc > 1 && (g.f % fc || g.sh * 0.3f / (float)fc < 0.75f)) fc--;
+        g.fc = fc;
+    }
+    return g;
+}
+
+// ---------------------------------------------------------------------------
 //  the renderer
 // ---------------------------------------------------------------------------
 //  readRow(y, float3* row)        : source row y (y = 0 is the TOP of the picture)
@@ -579,20 +621,11 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readSrc, 
     DFFrameBuffer graded;
     if (needFx && !energyL && view != DV_CARD) graded.acquire((size_t)W * H);
     if (needFx) {
-        const float sh = P.halRad * 0.01f * (float)W * 0.40825f;     // spiral R -> gaussian sigma
-        const float sb = P.bloomRad * 0.01f * (float)W * 0.40825f;
-        // both grids use the same reduction so they share the row grouping
-        int f = DFBlurGrid::factorFor(P.halOn ? sh : sb);
-        if (P.halOn && P.bloomOn) f = std::min(DFBlurGrid::factorFor(sh), DFBlurGrid::factorFor(sb));
-        if (P.halOn) halo.init(W, H, 1, sh, f);
-        if (core) {
-            // own (finer) grid; its factor divides f so row groups of the energy pass never share a grid row
-            // (a gaussian of >= 0.75 grid cells still samples smoothly with the bilinear read-back)
-            int fc = f;
-            while (fc > 1 && (f % fc || sh * 0.3f / (float)fc < 0.75f)) fc--;
-            haloCore.init(W, H, 1, sh * 0.3f, fc);
-        }
-        if (P.bloomOn) bloom.init(W, H, 3, sb, f);
+        const DFFxGeom geo = dfFxGeom(P, W);
+        const int f = geo.f;
+        if (P.halOn) halo.init(W, H, 1, geo.sh, f);
+        if (core) haloCore.init(W, H, 1, geo.sh * 0.3f, geo.fc);
+        if (P.bloomOn) bloom.init(W, H, 3, geo.sb, f);
         const int gh = (H + f - 1) / f;
         // below this DI code value a pixel gives no energy at all (halation starts at
         // half its threshold - soft knee - on the luma, bloom at its threshold per channel):

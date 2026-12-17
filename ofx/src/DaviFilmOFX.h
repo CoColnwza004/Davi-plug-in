@@ -13,6 +13,8 @@
 #define DF_VERSION_MINOR 2
 
 void dfDescribeCommon(OFX::ImageEffectDescriptor& desc, const char* label, const char* description, const char* group);
+// effects that render through the engine (renderPipe) also take GPU images (Metal, macOS)
+void dfDescribeGpu(OFX::ImageEffectDescriptor& desc);
 void dfDefineClips(OFX::ImageEffectDescriptor& desc);
 void dfRegisterAllInOne(OFX::PluginFactoryArray& ids);
 
@@ -38,6 +40,10 @@ public:
 protected:
     // run the DaviFilm engine on the source clip
     void renderPipe(const OFX::RenderArguments& args, const DFPipe& P);
+#ifdef __APPLE__
+    // the same with the host's Metal images (GPU kernels, or the CPU engine on copies)
+    void renderPipeMetal(const OFX::RenderArguments& args, const DFPipe& P);
+#endif
 
     // per pixel colour function f(x, yTop, w, h, rgb) -> rgb
     template <class F>

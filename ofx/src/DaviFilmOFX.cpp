@@ -28,6 +28,10 @@
 #include "df_nodes.inc"
 #include "df_engine.h"
 #include "DaviFilmOFX.h"
+#ifdef __APPLE__
+#include "df_gpu.h"
+#include "df_metal.h"
+#endif
 
 namespace {
 
@@ -145,6 +149,14 @@ bool dfMakePipe(const DFN_08_DaviFilm_Output& n, DFPipe& P, float) {
 // ---------------------------------------------------------------------------
 const char* kAnimateGrain = "dfAnimateGrain";
 
+// nodes rendered by the engine (dfMakePipe above): these can render on the GPU
+template <class N> struct DFUsesEngine { static const bool value = false; };
+template <> struct DFUsesEngine<DFN_07_DaviFilm_FilmLook> { static const bool value = true; };
+template <> struct DFUsesEngine<DFN_DaviFilm_Halation> { static const bool value = true; };
+template <> struct DFUsesEngine<DFN_DaviFilm_Grain> { static const bool value = true; };
+template <> struct DFUsesEngine<DFN_DaviFilm_RapidGrade> { static const bool value = true; };
+template <> struct DFUsesEngine<DFN_08_DaviFilm_Output> { static const bool value = true; };
+
 template <class N>
 class DFEffect : public DFEffectBase {
 public:
@@ -218,6 +230,7 @@ public:
     void describe(OFX::ImageEffectDescriptor& desc) override {
         const bool rapid = std::strstr(N::file(), "RapidGrade") != nullptr;
         dfDescribeCommon(desc, N::label(), N::description(), rapid ? "DaviFilm" : "DaviFilm Nodes");
+        if (DFUsesEngine<N>::value) dfDescribeGpu(desc);
     }
 
     void describeInContext(OFX::ImageEffectDescriptor& desc, OFX::ContextEnum) override {
@@ -259,6 +272,15 @@ void dfDescribeCommon(OFX::ImageEffectDescriptor& desc, const char* label, const
     desc.setRenderTwiceAlways(false);
     desc.setSupportsMultipleClipPARs(false);
     desc.setRenderThreadSafety(OFX::eRenderFullySafe);
+}
+
+void dfDescribeGpu(OFX::ImageEffectDescriptor& desc) {
+#ifdef __APPLE__
+    // a host without Metal render ignores it (DaVinci Resolve then passes Metal buffers)
+    desc.setSupportsMetalRender(true);
+#else
+    (void)desc;
+#endif
 }
 
 void dfDefineClips(OFX::ImageEffectDescriptor& desc) {
@@ -324,6 +346,9 @@ void DFFrameIO::writeRow(int yTop, const float3* row) const {
 }
 
 void DFEffectBase::renderPipe(const OFX::RenderArguments& args, const DFPipe& P) {
+#ifdef __APPLE__
+    if (args.isEnabledMetalRender) { renderPipeMetal(args, P); return; }
+#endif
     DFProfile prof;
     DFFrameIO io;
     if (!io.open(srcClip_, dstClip_, args)) return;
@@ -332,6 +357,66 @@ void DFEffectBase::renderPipe(const OFX::RenderArguments& args, const DFPipe& P)
              [&io](int y, float3* row) { io.readRow(y, row); },
              [&io](int y, const float3* row) { io.writeRow(y, row); });
 }
+
+#ifdef __APPLE__
+// ---------------------------------------------------------------------------
+//  Metal images (DaVinci Resolve on macOS): the frame stays on the GPU
+// ---------------------------------------------------------------------------
+void DFEffectBase::renderPipeMetal(const OFX::RenderArguments& args, const DFPipe& P) {
+    DFProfile prof;
+    std::unique_ptr<OFX::Image> src(srcClip_->fetchImage(args.time)), dst(dstClip_->fetchImage(args.time));
+    if (!dst || !src || !args.pMetalCmdQ) OFX::throwSuiteStatusException(kOfxStatFailed);
+    if (src->getPixelDepth() != OFX::eBitDepthFloat || dst->getPixelDepth() != OFX::eBitDepthFloat)
+        OFX::throwSuiteStatusException(kOfxStatErrImageFormat);
+    const OfxRectI b = src->getBounds(), db = dst->getBounds();
+    DFGpuImages im;
+    im.W = b.x2 - b.x1; im.H = b.y2 - b.y1;
+    if (im.W <= 0 || im.H <= 0) return;
+    im.sc = src->getPixelComponents() == OFX::ePixelComponentRGBA ? 4 : 3;
+    im.dc = dst->getPixelComponents() == OFX::ePixelComponentRGBA ? 4 : 3;
+    // row strides: GPU images are packed rows unless the host says otherwise
+    const int srb = src->getRowBytes(), drb = dst->getRowBytes();
+    im.srcRow = (srb > 0 && srb % 4 == 0 && srb / 4 >= im.W * im.sc) ? srb / 4 : im.W * im.sc;
+    im.dstW = db.x2 - db.x1; im.dstH = db.y2 - db.y1;
+    im.dstRow = (drb > 0 && drb % 4 == 0 && drb / 4 >= im.dstW * im.dc) ? drb / 4 : im.dstW * im.dc;
+    im.dstX0 = db.x1 - b.x1; im.dstY0 = db.y1 - b.y1;
+    const OfxRectI& rw = args.renderWindow;
+    im.winX0 = std::max(rw.x1, db.x1) - b.x1; im.winX1 = std::min(rw.x2, db.x2) - b.x1;
+    im.winY0 = std::max(rw.y1, db.y1) - b.y1; im.winY1 = std::min(rw.y2, db.y2) - b.y1;
+    void* sbuf = src->getPixelData();
+    void* dbuf = dst->getPixelData();
+    prof.lap("fetch images");
+    DFGpuPlan plan;
+    if (P.gpu && dfGpuPlan(P, luts_, im, plan)) {
+        prof.lap("luts");
+        if (dfMetalRender(plan, args.pMetalCmdQ, sbuf, dbuf)) { prof.lap("gpu (enqueued)"); return; }
+    }
+    // views / settings the GPU does not cover: the CPU engine on host copies of the images
+    const DFGpuImages L = im;
+    const bool ok = dfMetalCpuFallback(args.pMetalCmdQ, sbuf, dbuf, [&](const float* s, float* d) {
+        dfRender(P, luts_, L.W, L.H,
+                 [&](int y, float3* row) {
+                     const float* p = s + (size_t)(L.H - 1 - y) * L.srcRow;
+                     for (int x = 0; x < L.W; x++)
+                         row[x] = make_float3(dfSane(p[x * L.sc]), dfSane(p[x * L.sc + 1]), dfSane(p[x * L.sc + 2]));
+                 },
+                 [&](int y, const float3* row) {
+                     const int r = L.H - 1 - y;                       // buffer row (bottom-up)
+                     if (r < L.winY0 || r >= L.winY1 || r < L.dstY0 || r >= L.dstY0 + L.dstH) return;
+                     const float* sp = s + (size_t)r * L.srcRow;
+                     float* dp = d + (size_t)(r - L.dstY0) * L.dstRow;
+                     const int x0 = std::max(L.winX0, L.dstX0), x1 = std::min(L.winX1, L.dstX0 + L.dstW);
+                     for (int x = std::max(x0, 0); x < std::min(x1, L.W); x++) {
+                         float* o = dp + (size_t)(x - L.dstX0) * L.dc;
+                         o[0] = dfSaneOut(row[x].x); o[1] = dfSaneOut(row[x].y); o[2] = dfSaneOut(row[x].z);
+                         if (L.dc == 4) o[3] = L.sc == 4 ? sp[x * L.sc + 3] : 1.0f;
+                     }
+                 });
+    });
+    if (!ok) OFX::throwSuiteStatusException(kOfxStatFailed);
+    prof.lap("cpu on gpu images");
+}
+#endif
 
 // ---------------------------------------------------------------------------
 //  plug-in list

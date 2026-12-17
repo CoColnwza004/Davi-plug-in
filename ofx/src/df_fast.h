@@ -253,6 +253,13 @@ struct DFLut3D {
 
     // LUT value, or false when c is outside the domain or in a cell that must be exact
     DF_INLINE bool lookup(float3 c, float3& out) const {
+#ifdef DF_LUT_GPU_EMU
+        // test builds only (tests/gpu_test.cpp): the GPU rule - always the LUT, input clamped to the domain
+        const float3 k = make_float3(c.x > lo ? (c.x < hi ? c.x : hi) : lo, c.y > lo ? (c.y < hi ? c.y : hi) : lo,
+                                     c.z > lo ? (c.z < hi ? c.z : hi) : lo);
+        out = apply(k);
+        return true;
+#endif
         if (!(c.x >= lo && c.x <= hi && c.y >= lo && c.y <= hi && c.z >= lo && c.z <= hi)) return false;
         const float fx = (c.x - lo) * scale, fy = (c.y - lo) * scale, fz = (c.z - lo) * scale;
         int x = std::min((int)fx, n - 2), y = std::min((int)fy, n - 2), z = std::min((int)fz, n - 2);
@@ -341,20 +348,26 @@ inline void dfBoxPass(std::vector<float>& buf, std::vector<float>& tmp, int w, i
     buf.swap(tmp);
 }
 
-// gaussian blur approximated by 3 box blurs with matching variance
-inline void dfGaussian(std::vector<float>& buf, int w, int h, int C, float sigma) {
-    if (sigma < 0.5f) return;
+// gaussian blur approximated by 3 box blurs with matching variance: the box radii
+// (false: sigma too small, no blur)
+inline bool dfGaussianRadii(float sigma, int r[3]) {
+    if (sigma < 0.5f) return false;
     const int n = 3;
     float wIdeal = std::sqrt(12.0f * sigma * sigma / n + 1.0f);
     int wl = (int)std::floor(wIdeal); if (wl % 2 == 0) wl--;
     int wu = wl + 2;
     float mIdeal = (12.0f * sigma * sigma - n * wl * wl - 4.0f * n * wl - 3.0f * n) / (-4.0f * wl - 4.0f);
     int m = (int)std::round(mIdeal);
+    for (int i = 0; i < n; i++) r[i] = ((i < m ? wl : wu) - 1) / 2;
+    return true;
+}
+inline void dfGaussian(std::vector<float>& buf, int w, int h, int C, float sigma) {
+    int r[3];
+    if (!dfGaussianRadii(sigma, r)) return;
     std::vector<float> tmp;
-    for (int i = 0; i < n; i++) {
-        int r = ((i < m ? wl : wu) - 1) / 2;
-        dfBoxPass(buf, tmp, w, h, C, r, true);
-        dfBoxPass(buf, tmp, w, h, C, r, false);
+    for (int i = 0; i < 3; i++) {
+        dfBoxPass(buf, tmp, w, h, C, r[i], true);
+        dfBoxPass(buf, tmp, w, h, C, r[i], false);
     }
 }
 
@@ -406,9 +419,12 @@ struct DFBlurGrid {
                 for (int c = 0; c < C; c++) g[((size_t)gy * w + gx) * C + c] *= inv;
             }
         }, 8);
-        // box-down + bilinear-up add ~f^2/6 of variance: take it off the blur
-        float s2 = sigma_ * sigma_ - (f > 1 ? (float)(f * f) / 6.0f : 0.0f);
-        dfGaussian(g, w, h, C, std::sqrt(std::max(s2, 0.0f)) / (float)f);
+        dfGaussian(g, w, h, C, gridSigma(sigma_, f));
+    }
+    // box-down + bilinear-up add ~f^2/6 of variance: take it off the blur (sigma in grid cells)
+    static float gridSigma(float sigma, int f) {
+        float s2 = sigma * sigma - (f > 1 ? (float)(f * f) / 6.0f : 0.0f);
+        return std::sqrt(std::max(s2, 0.0f)) / (float)f;
     }
     // bilinear read-back of a whole full resolution row y into out (W * C floats).
     // false (and out untouched) when the row receives nothing - far from highlights

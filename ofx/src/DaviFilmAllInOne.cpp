@@ -26,7 +26,7 @@
 namespace {
 
 enum Param {
-    VIEW, SPLIT, BOOST, LEGEND, ZEBRA_HI, ZEBRA_LO,
+    VIEW, SPLIT, BOOST, LEGEND, ZEBRA_HI, ZEBRA_LO, GPU_ON,
     LOOK_PRESET, NODE_ROLE,
     CAMERA, EXPOSURE,
     WB_ON, TEMP, TINT, GAIN_R, GAIN_G, GAIN_B,
@@ -112,6 +112,10 @@ const Def kDefs[PARAM_COUNT] = {
     {LEGEND, "legend", "Show Legend", 'b', 1, 0, 1, G_VIEW, nullptr, "Colour legend at the bottom of false colour views."},
     {ZEBRA_HI, "zebraHi", "Zebra High IRE", 'd', 95, 50, 100, G_VIEW, nullptr, nullptr},
     {ZEBRA_LO, "zebraLo", "Zebra Low IRE", 'd', 3, 0, 20, G_VIEW, nullptr, nullptr},
+    {GPU_ON, "gpu", "GPU Acceleration (Metal)", 'b', 1, 0, 1, G_VIEW, nullptr,
+     "Mac: the picture stays on the GPU (much smoother playback with other effects).  The colour stages are "
+     "their lookup tables there; off = the CPU, which computes the rare extreme-saturation colours exactly. "
+     "No effect on Windows / Linux."},
 
     {LOOK_PRESET, "lookPreset", "Look Preset", 'c', 0, 0, 0, G_PRESET, nullptr,
      "Picks negative, development, print, film format, grain and halation in one go - then fine tune below. "
@@ -627,6 +631,7 @@ public:
         P.seed = seed;
         P.cardGrainScale = f(BOOST) * 0.5f;
         P.view = view; P.split = f(SPLIT); P.boost = f(BOOST);
+        P.gpu = on(GPU_ON);
         P.splitBeforeIsSource = false;
         P.legend = on(LEGEND); P.zebraHi = f(ZEBRA_HI); P.zebraLo = f(ZEBRA_LO);
         P.inspectBeforeGrain = true;
@@ -724,6 +729,7 @@ public:
                          "Every DaviFilm tool in one node: camera log input, white balance, contrast, RGB mixer, "
                          "colour separation, tone, film stock, halation, bloom, grain, display output, plus "
                          "false colour / greyscale / effect views.", "DaviFilm");
+        dfDescribeGpu(desc);
     }
 
     void describeInContext(OFX::ImageEffectDescriptor& desc, OFX::ContextEnum) override {

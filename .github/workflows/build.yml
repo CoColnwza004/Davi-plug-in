@@ -26,6 +26,8 @@ jobs:
           cmake --build build
       - name: Engine speed (ms per frame)
         run: build/bench/engine_bench 10
+      - name: GPU kernels vs CPU engine (emulated)
+        run: build/bench/gpu_test
       - name: Build OFX test host
         run: tests/ofxhost/build_host.sh build/_deps/openfx-src build/testhost
       - name: Thread pool stress test (many frames rendering at once)
@@ -68,6 +70,8 @@ jobs:
           lipo -info build/bundle/DaviFilm.ofx.bundle/Contents/MacOS/DaviFilm.ofx
       - name: Engine speed (ms per frame)
         run: build/bench/engine_bench 10
+      - name: GPU render path (Metal on the runner's GPU vs the CPU engine)
+        run: build/bench/gpu_test
       - name: Tool tests on Apple Silicon (OFX test host)
         env:
           OFX_TEST_HOST: ${{ github.workspace }}/build/testhost/ofxtesthost
@@ -125,6 +129,8 @@ jobs:
           dir build\bundle\DaviFilm.ofx.bundle\Contents\Win64
       - name: Engine speed (ms per frame, MSVC build)
         run: build\bench\engine_bench.exe 10
+      - name: GPU kernels vs CPU engine (emulated, MSVC build)
+        run: build\bench\gpu_test.exe
       - name: Test the Windows installer
         shell: cmd
         run: |

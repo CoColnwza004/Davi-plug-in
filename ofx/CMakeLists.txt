@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(DaviFilmOFX VERSION 1.4.1 LANGUAGES CXX)
 
-# The OpenFX 1.4 support library uses dynamic exception specifications -> C++14
+# OpenFX 1.5 (Metal render support for DaVinci Resolve on macOS); C++14
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -14,7 +14,7 @@ if(NOT OFX_SDK_DIR)
   include(FetchContent)
   FetchContent_Declare(openfx
     GIT_REPOSITORY https://github.com/AcademySoftwareFoundation/openfx.git
-    GIT_TAG OFX_Release_1_4_TAG
+    GIT_TAG OFX_Release_1.5.1
     GIT_SHALLOW TRUE)
   FetchContent_GetProperties(openfx)
   if(NOT openfx_POPULATED)
@@ -51,13 +51,29 @@ else()
   set(GEN_SRC "")
 endif()
 
-add_library(DaviFilm MODULE src/DaviFilmOFX.cpp src/DaviFilmAllInOne.cpp ${OFX_SUPPORT_SRC} ${GEN_SRC})
+# Metal (macOS): the GPU kernels are compiled at run time from df_gpu_kernels.h, embedded as text
+set(DF_PLATFORM_SRC "")
+if(APPLE)
+  enable_language(OBJCXX)
+  file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/df_gpu_kernels.h DF_MSL_TEXT)
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/msl/df_gpu_kernels_msl.inc
+       "static const char* kDFMetalSource = R\"DFMSL(${DF_MSL_TEXT})DFMSL\";\n")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/df_gpu_kernels.h)
+  set(DF_PLATFORM_SRC src/df_metal.mm)
+  set_source_files_properties(src/df_metal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+endif()
+
+add_library(DaviFilm MODULE src/DaviFilmOFX.cpp src/DaviFilmAllInOne.cpp ${DF_PLATFORM_SRC} ${OFX_SUPPORT_SRC} ${GEN_SRC})
 target_include_directories(DaviFilm PRIVATE
   ${GEN_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src ${DCTL_DIR}
   ${OFX_SDK_DIR}/include ${OFX_SDK_DIR}/Support/include ${OFX_SDK_DIR}/Support/Library)
 set_target_properties(DaviFilm PROPERTIES PREFIX "" SUFFIX ".ofx")
 find_package(Threads REQUIRED)
 target_link_libraries(DaviFilm PRIVATE Threads::Threads)
+if(APPLE)
+  target_include_directories(DaviFilm PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/msl)
+  target_link_libraries(DaviFilm PRIVATE "-framework Metal" "-framework Foundation")
+endif()
 
 if(MSVC)
   set(DF_OPT_FLAGS /O2 /fp:fast)
@@ -86,6 +102,26 @@ if(DF_BUILD_BENCH)
   target_link_libraries(engine_bench PRIVATE Threads::Threads)
   set_target_properties(engine_bench PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bench
                                                 RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/bench)
+  # GPU kernels vs the CPU engine (emulated on every OS, on the GPU with Metal on macOS)
+  set(GPU_TEST_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../tests/gpu_test.cpp)
+  if(APPLE)
+    list(APPEND GPU_TEST_SRC src/df_metal.mm)
+  endif()
+  add_executable(gpu_test ${GPU_TEST_SRC})
+  target_include_directories(gpu_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${DCTL_DIR})
+  target_compile_options(gpu_test PRIVATE ${DF_OPT_FLAGS})
+  target_compile_definitions(gpu_test PRIVATE DF_LUT_GPU_EMU=1)
+  if(MSVC)
+    target_compile_definitions(gpu_test PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+  endif()
+  target_link_libraries(gpu_test PRIVATE Threads::Threads)
+  if(APPLE)
+    target_compile_definitions(gpu_test PRIVATE DF_TEST_METAL=1)
+    target_include_directories(gpu_test PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/msl)
+    target_link_libraries(gpu_test PRIVATE "-framework Metal" "-framework Foundation")
+  endif()
+  set_target_properties(gpu_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bench
+                                            RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/bench)
 endif()
 
 # ---- OFX bundle layout: DaviFilm.ofx.bundle/Contents/<arch>/DaviFilm.ofx ---------
