@@ -11,6 +11,7 @@
 #import <Metal/Metal.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -346,12 +347,12 @@ bool dfMetalTestRun(void* ctx, const DFGpuPlan& plan, const float* src, float* d
         id<MTLBuffer> s = [t->dev newBufferWithBytes:src length:bytes options:MTLResourceStorageModeShared];
         id<MTLBuffer> d = [t->dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
         std::memset(d.contents, 0, bytes);
-        const double t0 = CACurrentMediaTime();
+        const auto t0 = std::chrono::steady_clock::now();
         if (!dfMetalRender(plan, (__bridge void*)t->q, (__bridge void*)s, (__bridge void*)d)) return false;
         id<MTLCommandBuffer> cb = [t->q commandBuffer];               // the queue runs in order: wait for the frame
         [cb commit];
         [cb waitUntilCompleted];
-        if (gpuMs) *gpuMs = (CACurrentMediaTime() - t0) * 1000.0;
+        if (gpuMs) *gpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         std::memcpy(dst, d.contents, bytes);
         return true;
     }
