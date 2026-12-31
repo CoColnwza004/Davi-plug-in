@@ -11,11 +11,14 @@
 #import <Metal/Metal.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 #include "dctl_compat.h"
@@ -31,23 +34,45 @@ namespace {
 
 #include "df_gpu_kernels_msl.inc"     // static const char* kDFMetalSource
 
-struct DFKBox { int w, h, C, r; };
-struct DFKGrid { int k; };
+struct DFKInfo { int x, top, w, h, dstRow, dc, dstW, dstH; };      // as in the kernel source
+
+// float -> half (round to nearest even), for the tables the GPU reads as half floats
+uint16_t toHalf(float f) {
+    uint32_t b; std::memcpy(&b, &f, 4);
+    const uint32_t sign = (b >> 16) & 0x8000u;
+    b &= 0x7fffffffu;
+    if (b >= 0x7f800000u) return (uint16_t)(sign | (b > 0x7f800000u ? 0u : 0x7bffu));   // NaN -> 0, inf -> max
+    if (b >= 0x477ff000u) return (uint16_t)(sign | 0x7bffu);
+    if (b < 0x38800000u) {                                           // subnormal half: units of 2^-24
+        float a; std::memcpy(&a, &b, 4);
+        return (uint16_t)(sign | (uint32_t)std::lrint((double)a * 16777216.0));
+    }
+    uint32_t h = (b - 0x38000000u) >> 13;
+    const uint32_t rest = b & 0x1fffu;
+    if (rest > 0x1000u || (rest == 0x1000u && (h & 1u))) h++;
+    return (uint16_t)(sign | h);
+}
+
+// speed of the recent frames, for the Performance Info view
+struct Meter {
+    std::mutex m;
+    double gpuMs = 0.0;
+    void add(double ms) { std::lock_guard<std::mutex> lk(m); gpuMs = gpuMs > 0.0 ? gpuMs * 0.9 + ms * 0.1 : ms; }
+    double get() { std::lock_guard<std::mutex> lk(m); return gpuMs; }
+};
+std::atomic<double> gLastMs{0.0};                // GPU time of the last finished frame (tests)
+Meter& meter() { static Meter t; return t; }
 
 class DFMtlDevice {
 public:
     id<MTLDevice> dev = nil;
-    id<MTLComputePipelineState> grade = nil, energy = nil, boxH = nil, boxV = nil, fin = nil;
+    id<MTLComputePipelineState> energy = nil, down = nil, blur = nil, fin = nil, info = nil;
     id<MTLBuffer> dummy = nil;
     bool ok = false;
 
     explicit DFMtlDevice(id<MTLDevice> d) : dev(d) {
         @autoreleasepool {
-            MTLCompileOptions* opt = [MTLCompileOptions new];
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            opt.fastMathEnabled = NO;                      // same float results as the CPU engine
-#pragma clang diagnostic pop
+            MTLCompileOptions* opt = [MTLCompileOptions new];      // (fast math, the default)
             NSError* err = nil;
             id<MTLLibrary> lib = [dev newLibraryWithSource:[NSString stringWithUTF8String:kDFMetalSource] options:opt error:&err];
             if (!lib) {
@@ -55,32 +80,36 @@ public:
                              err ? [[err localizedDescription] UTF8String] : "?");
                 return;
             }
-            grade = pipe(lib, @"dfk_grade");
             energy = pipe(lib, @"dfk_energy");
-            boxH = pipe(lib, @"dfk_box_h");
-            boxV = pipe(lib, @"dfk_box_v");
+            down = pipe(lib, @"dfk_down");
+            blur = pipe(lib, @"dfk_blur");
+            info = pipe(lib, @"dfk_info");
             fin = pipe(lib, @"dfk_final");
             dummy = [dev newBufferWithLength:64 options:MTLResourceStorageModeShared];
-            ok = grade && energy && boxH && boxV && fin && dummy;
+            ok = energy && down && blur && fin && info && dummy;
         }
     }
 
     // GPU copy of CPU data that lives as long as 'owner' (a LUT, the grain plates) or forever (owner empty)
-    id<MTLBuffer> upload(const void* key, const std::shared_ptr<const void>& owner, const void* data, size_t bytes) {
+    // fill(void*) writes the 'bytes' bytes of the GPU copy (called once per upload)
+    template <class F>
+    id<MTLBuffer> upload(const void* key, const std::shared_ptr<const void>& owner, size_t bytes, F&& fill) {
         std::lock_guard<std::mutex> lk(m_);
         for (auto& e : data_)
             if (e.key == key && e.bytes == bytes && (e.forever || !e.owner.expired())) { e.age = ++clock_; return e.buf; }
         // drop entries whose CPU data is gone, then the least recently used beyond the budget
         data_.erase(std::remove_if(data_.begin(), data_.end(), [](const Data& e) { return !e.forever && e.owner.expired(); }), data_.end());
-        while (data_.size() > 24) {
+        while (data_.size() > 72) {
             auto old = std::min_element(data_.begin(), data_.end(), [](const Data& a, const Data& b) {
                 return (a.forever ? ~0ul : a.age) < (b.forever ? ~0ul : b.age); });
             if (old->forever) break;
             data_.erase(old);
         }
         const MTLResourceOptions o = dev.hasUnifiedMemory ? MTLResourceStorageModeShared : MTLResourceStorageModeManaged;
-        id<MTLBuffer> b = [dev newBufferWithBytes:data length:bytes options:o];
+        id<MTLBuffer> b = [dev newBufferWithLength:bytes options:o];
         if (!b) return nil;
+        fill(b.contents);
+        if (!dev.hasUnifiedMemory) [b didModifyRange:NSMakeRange(0, bytes)];
         Data e;
         e.key = key; e.owner = owner; e.forever = !owner; e.buf = b; e.bytes = bytes; e.age = ++clock_;
         data_.push_back(e);
@@ -151,14 +180,9 @@ void dispatch2D(id<MTLComputeCommandEncoder> ce, id<MTLComputePipelineState> ps,
     [ce dispatchThreadgroups:MTLSizeMake(((NSUInteger)w + tw - 1) / tw, ((NSUInteger)h + th - 1) / th, 1)
        threadsPerThreadgroup:MTLSizeMake(tw, th, 1)];
 }
-void dispatch1D(id<MTLComputeCommandEncoder> ce, id<MTLComputePipelineState> ps, int n) {
-    const NSUInteger tw = std::max<NSUInteger>(1, std::min<NSUInteger>(ps.maxTotalThreadsPerThreadgroup, 64));
-    [ce dispatchThreadgroups:MTLSizeMake(((NSUInteger)n + tw - 1) / tw, 1, 1) threadsPerThreadgroup:MTLSizeMake(tw, 1, 1)];
-}
-
 // encode the frame into cb; scratch buffers to give back when it completes go to 'used'
 bool encodeFrame(DFMtlDevice* D, const DFGpuPlan& plan, id<MTLCommandBuffer> cb, id<MTLBuffer> src, id<MTLBuffer> dst,
-                 std::vector<id<MTLBuffer>>& used) {
+                 std::vector<id<MTLBuffer>>& used, const DFInfoBox* box) {
     const DFKParams& p = plan.p;
     const int W = p.W, H = p.H;
     // read-only data
@@ -167,29 +191,39 @@ bool encodeFrame(DFMtlDevice* D, const DFGpuPlan& plan, id<MTLCommandBuffer> cb,
         lut[k] = D->dummy;
         if (!plan.lut[k]) continue;
         const DFLut3D* L = plan.lut[k].get();
-        lut[k] = D->upload(L, plan.lut[k], L->d.data(), L->d.size() * sizeof(float));
+        const size_t n = L->d.size() / 3;
+        lut[k] = D->upload(L, plan.lut[k], n * 8, [&](void* to) {
+            uint16_t* h = (uint16_t*)to;
+            const float* v = L->d.data();
+            for (size_t i = 0; i < n; i++, h += 4, v += 3) { h[0] = toHalf(v[0]); h[1] = toHalf(v[1]); h[2] = toHalf(v[2]); h[3] = 0; }
+        });
         if (!lut[k]) return false;
     }
-    id<MTLBuffer> enc = D->dummy, resp = D->dummy, plA = D->dummy, plB = D->dummy;
+    id<MTLBuffer> enc = D->dummy, plA = D->dummy, plB = D->dummy;
     if (plan.enc) {
-        enc = D->upload(plan.enc, nullptr, plan.enc, sizeof(float) * DFEncoder::kTableSize);
+        const size_t bytes = sizeof(float) * DFEncoder::kTableSize;
+        enc = D->upload(plan.enc, nullptr, bytes, [&](void* to) { std::memcpy(to, plan.enc, bytes); });
         if (!enc) return false;
     }
+    static const float zero = 0.0f;
     if (p.grainOn) {
-        resp = [D->dev newBufferWithBytes:plan.resp.data() length:plan.resp.size() * sizeof(float) options:MTLResourceStorageModeShared];
         const DFGrainPlates* pl = plan.plates.get();
-        plA = D->upload(pl->plateA(), plan.plates, pl->plateA(), sizeof(float) * DFK_NA * DFK_NA);
-        plB = D->upload(pl->plateB(), plan.plates, pl->plateB(), sizeof(float) * DFK_NB * DFK_NB);
-        if (!resp || !plA || !plB) return false;
+        auto plate = [&](const float* v, size_t n) {
+            return D->upload(v, plan.plates, n * 2, [&](void* to) { uint16_t* h = (uint16_t*)to; for (size_t i = 0; i < n; i++) h[i] = toHalf(v[i]); });
+        };
+        plA = plate(pl->plateA(), (size_t)DFK_NA * DFK_NA);
+        plB = plate(pl->plateB(), (size_t)DFK_NB * DFK_NB);
+        if (!plA || !plB) return false;
     }
-    // scratch
-    id<MTLBuffer> G = D->dummy, grid[3] = {D->dummy, D->dummy, D->dummy}, tmp = D->dummy;
-    auto take = [&](size_t bytes) { id<MTLBuffer> b = D->acquire(bytes, false); if (b) used.push_back(b); return b; };
-    if (p.graded && !(G = take((size_t)W * H * 3 * sizeof(float)))) return false;
+    // scratch: only the small blur grids
+    const bool fx = p.halOn || p.bloomOn;
+    id<MTLBuffer> cell = D->dummy, grid[3] = {D->dummy, D->dummy, D->dummy}, tmp = D->dummy;
+    auto take = [&](size_t cells) { id<MTLBuffer> b = D->acquire(cells * 16, false); if (b) used.push_back(b); return b; };
+    if (fx && !(cell = take((size_t)p.cellW * p.cellH))) return false;
     size_t maxGrid = 0;
     for (int k = 0; k < 3; k++) {
         if (!p.gridOn[k]) continue;
-        const size_t n = (size_t)p.gridW[k] * p.gridH[k] * p.gridC[k] * sizeof(float);
+        const size_t n = (size_t)p.gridW[k] * p.gridH[k];
         if (!(grid[k] = take(n))) return false;
         maxGrid = std::max(maxGrid, n);
     }
@@ -197,55 +231,74 @@ bool encodeFrame(DFMtlDevice* D, const DFGpuPlan& plan, id<MTLCommandBuffer> cb,
 
     id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];        // serial: each pass sees the last one's writes
     if (!ce) return false;
-    if (p.graded) {
-        [ce setComputePipelineState:D->grade];
-        [ce setBytes:&p length:sizeof(p) atIndex:0];
-        [ce setBuffer:src offset:0 atIndex:1];
-        [ce setBuffer:lut[0] offset:0 atIndex:2];
-        [ce setBuffer:G offset:0 atIndex:3];
-        dispatch2D(ce, D->grade, W, H);
-    }
-    for (int k = 0; k < 3; k++) {
-        if (!p.gridOn[k]) continue;
-        const DFKGrid a{k};
+    if (fx) {
         [ce setComputePipelineState:D->energy];
         [ce setBytes:&p length:sizeof(p) atIndex:0];
         [ce setBuffer:src offset:0 atIndex:1];
-        [ce setBuffer:G offset:0 atIndex:2];
+        [ce setBuffer:lut[0] offset:0 atIndex:2];
         [ce setBuffer:lut[1] offset:0 atIndex:3];
-        [ce setBuffer:grid[k] offset:0 atIndex:4];
-        [ce setBytes:&a length:sizeof(a) atIndex:5];
-        dispatch2D(ce, D->energy, p.gridW[k], p.gridH[k]);
-        for (int i = 0; i < plan.blurN[k]; i++) {
-            const DFKBox b{p.gridW[k], p.gridH[k], p.gridC[k], plan.blurR[k][i]};
-            if (b.r <= 0) continue;
-            [ce setComputePipelineState:D->boxH];
-            [ce setBytes:&b length:sizeof(b) atIndex:0];
-            [ce setBuffer:grid[k] offset:0 atIndex:1];
-            [ce setBuffer:tmp offset:0 atIndex:2];
-            dispatch1D(ce, D->boxH, b.h * b.C);
-            [ce setComputePipelineState:D->boxV];
-            [ce setBuffer:tmp offset:0 atIndex:1];
-            [ce setBuffer:grid[k] offset:0 atIndex:2];
-            dispatch1D(ce, D->boxV, b.w * b.C);
+        [ce setBuffer:cell offset:0 atIndex:4];
+        dispatch2D(ce, D->energy, p.cellW, p.cellH);
+    }
+    for (int k = 0; k < 3; k++) {
+        if (!p.gridOn[k]) continue;
+        const int w = p.gridW[k], h = p.gridH[k];
+        id<MTLBuffer> from = cell;
+        if (p.gridF[k] != p.cellF) {
+            [ce setComputePipelineState:D->down];
+            [ce setBytes:&p length:sizeof(p) atIndex:0];
+            [ce setBytes:&k length:sizeof(k) atIndex:1];
+            [ce setBuffer:cell offset:0 atIndex:2];
+            [ce setBuffer:grid[k] offset:0 atIndex:3];
+            dispatch2D(ce, D->down, w, h);
+            from = grid[k];
+        }
+        // the half kernel: a buffer when it is too long for setBytes (4 KB)
+        const std::vector<float>& K = plan.blurK[k];
+        const size_t kb = K.size() * sizeof(float);
+        id<MTLBuffer> kbuf = kb > 4096 ? [D->dev newBufferWithBytes:K.data() length:kb options:MTLResourceStorageModeShared] : nil;
+        if (kb > 4096 && !kbuf) { [ce endEncoding]; return false; }
+        [ce setComputePipelineState:D->blur];
+        if (kbuf) [ce setBuffer:kbuf offset:0 atIndex:1];
+        else [ce setBytes:K.data() length:kb atIndex:1];
+        for (int dir = 0; dir < 2; dir++) {
+            const DFKBlur a{w, h, (int)K.size() - 1, dir};
+            [ce setBytes:&a length:sizeof(a) atIndex:0];
+            [ce setBuffer:(dir ? tmp : from) offset:0 atIndex:2];
+            [ce setBuffer:(dir ? grid[k] : tmp) offset:0 atIndex:3];
+            dispatch2D(ce, D->blur, w, h);
         }
     }
     [ce setComputePipelineState:D->fin];
     [ce setBytes:&p length:sizeof(p) atIndex:0];
     [ce setBuffer:src offset:0 atIndex:1];
     [ce setBuffer:dst offset:0 atIndex:2];
-    [ce setBuffer:G offset:0 atIndex:3];
-    [ce setBuffer:lut[0] offset:0 atIndex:4];
-    [ce setBuffer:lut[2] offset:0 atIndex:5];
-    [ce setBuffer:lut[3] offset:0 atIndex:6];
-    [ce setBuffer:enc offset:0 atIndex:7];
-    [ce setBuffer:resp offset:0 atIndex:8];
-    [ce setBuffer:plA offset:0 atIndex:9];
-    [ce setBuffer:plB offset:0 atIndex:10];
-    [ce setBuffer:grid[0] offset:0 atIndex:11];
-    [ce setBuffer:grid[1] offset:0 atIndex:12];
-    [ce setBuffer:grid[2] offset:0 atIndex:13];
+    [ce setBuffer:lut[0] offset:0 atIndex:3];
+    [ce setBuffer:lut[2] offset:0 atIndex:4];
+    [ce setBuffer:lut[3] offset:0 atIndex:5];
+    [ce setBuffer:enc offset:0 atIndex:6];
+    if (p.grainOn) {                                                     // (4104 bytes: just over the setBytes limit)
+        id<MTLBuffer> resp = [D->dev newBufferWithBytes:plan.resp.data() length:plan.resp.size() * sizeof(float) options:MTLResourceStorageModeShared];
+        if (!resp) { [ce endEncoding]; return false; }
+        [ce setBuffer:resp offset:0 atIndex:7];
+    } else [ce setBytes:&zero length:sizeof(zero) atIndex:7];
+    [ce setBuffer:plA offset:0 atIndex:8];
+    [ce setBuffer:plB offset:0 atIndex:9];
+    [ce setBuffer:grid[0] offset:0 atIndex:10];
+    [ce setBuffer:grid[1] offset:0 atIndex:11];
+    [ce setBuffer:grid[2] offset:0 atIndex:12];
     dispatch2D(ce, D->fin, W, H);
+    if (box && box->w > 0) {                                             // Performance Info text
+        const DFKInfo a{8, p.dstH - 1 - 8, box->w, box->h, p.dstRow, p.dc, p.dstW, p.dstH};
+        id<MTLBuffer> mask = [D->dev newBufferWithBytes:box->px.data() length:box->px.size() options:MTLResourceStorageModeShared];
+        if (mask) {
+            [ce setComputePipelineState:D->info];
+            [ce setBytes:&a length:sizeof(a) atIndex:0];
+            [ce setBuffer:mask offset:0 atIndex:1];
+            [ce setBuffer:dst offset:0 atIndex:2];
+            dispatch2D(ce, D->info, a.w, a.h);
+        }
+    }
     [ce endEncoding];
     return true;
 }
@@ -259,7 +312,9 @@ bool layoutFits(const DFKParams& p, id<MTLBuffer> src, id<MTLBuffer> dst) {
 
 }  // namespace
 
-bool dfMetalRender(const DFGpuPlan& plan, void* queue, void* srcBuffer, void* dstBuffer) {
+double dfMetalFrameMs() { return meter().get(); }
+
+bool dfMetalRender(const DFGpuPlan& plan, void* queue, void* srcBuffer, void* dstBuffer, const DFInfoBox* box) {
     @autoreleasepool {
         id<MTLCommandQueue> q = (__bridge id<MTLCommandQueue>)queue;
         id<MTLBuffer> src = (__bridge id<MTLBuffer>)srcBuffer;
@@ -270,11 +325,16 @@ bool dfMetalRender(const DFGpuPlan& plan, void* queue, void* srcBuffer, void* ds
         id<MTLCommandBuffer> cb = [q commandBuffer];
         if (!cb) return false;
         std::vector<id<MTLBuffer>> used;
-        if (!encodeFrame(D, plan, cb, src, dst, used)) {
+        if (!encodeFrame(D, plan, cb, src, dst, used, box)) {
             D->release(used);
             return false;                                 // (nothing committed)
         }
-        [cb addCompletedHandler:^(id<MTLCommandBuffer>) { D->release(used); }];
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+            const double ms = (done.GPUEndTime - done.GPUStartTime) * 1000.0;
+            if (ms > 0.0) meter().add(ms);
+            gLastMs = ms;
+            D->release(used);
+        }];
         [cb commit];
         return true;
     }
@@ -347,12 +407,13 @@ bool dfMetalTestRun(void* ctx, const DFGpuPlan& plan, const float* src, float* d
         id<MTLBuffer> s = [t->dev newBufferWithBytes:src length:bytes options:MTLResourceStorageModeShared];
         id<MTLBuffer> d = [t->dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
         std::memset(d.contents, 0, bytes);
-        const auto t0 = std::chrono::steady_clock::now();
-        if (!dfMetalRender(plan, (__bridge void*)t->q, (__bridge void*)s, (__bridge void*)d)) return false;
+        gLastMs = 0.0;
+        if (!dfMetalRender(plan, (__bridge void*)t->q, (__bridge void*)s, (__bridge void*)d, nullptr)) return false;
         id<MTLCommandBuffer> cb = [t->q commandBuffer];               // the queue runs in order: wait for the frame
         [cb commit];
         [cb waitUntilCompleted];
-        if (gpuMs) *gpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        for (int i = 0; i < 1000 && gLastMs <= 0.0; i++) std::this_thread::sleep_for(std::chrono::microseconds(100));  // (handler runs on another thread)
+        if (gpuMs) *gpuMs = gLastMs;
         std::memcpy(dst, d.contents, bytes);
         return true;
     }

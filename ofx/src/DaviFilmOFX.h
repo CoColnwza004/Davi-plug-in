@@ -2,12 +2,14 @@
 //  DaviFilmOFX.h  -  OFX plumbing shared by every DaviFilm effect
 // =============================================================================
 #pragma once
+#include <atomic>
 #include <memory>
 
 #include "ofxsImageEffect.h"
 
 #include "dctl_compat.h"
 #include "df_engine.h"
+#include "df_info.h"
 
 // Metal render (DaVinci Resolve on macOS)
 #if defined(__APPLE__) && !defined(DF_HAS_METAL)
@@ -15,7 +17,7 @@
 #endif
 
 #define DF_VERSION_MAJOR 1
-#define DF_VERSION_MINOR 2
+#define DF_VERSION_MINOR 5
 
 void dfDescribeCommon(OFX::ImageEffectDescriptor& desc, const char* label, const char* description, const char* group);
 // effects that render through the engine (renderPipe) also take GPU images (Metal, macOS)
@@ -67,4 +69,10 @@ protected:
     OFX::Clip* dstClip_ = nullptr;
     OFX::Clip* srcClip_ = nullptr;
     DFLutCache& luts_ = DFLutCache::global();
+
+private:
+    // "Performance Info": the lines written on the picture
+    DFInfoBox infoBox(const char* engine, int w, int h, double ms);
+    DFRate rate_;
+    std::atomic<double> cpuMs_{0.0};               // CPU engine: time of the last frame
 };

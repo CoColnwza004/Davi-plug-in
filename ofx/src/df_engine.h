@@ -85,6 +85,7 @@ struct DFPipe {
     bool legend = true; float zebraHi = 95.0f, zebraLo = 3.0f;
     bool inspectBeforeGrain = false;         // measuring views ignore the grain
     DFStage beforeOut;                       // split view 'before' output (default: the output stage)
+    bool info = false;                       // the plug-in writes how the frame was rendered on the picture
     bool gpu = true;                         // the GPU (Metal) may render it when the host offers GPU images
 };
 
@@ -381,7 +382,7 @@ inline void dfGrainRow(const DFGrainPlates& pl, DFGrainScratch& s, int W, int y,
 //  LUT cache (per effect instance, shared by concurrent renders)
 // ---------------------------------------------------------------------------
 // One cache for the whole plug-in: every clip / node instance shares it, and it
-// holds at most kMax LUTs (~3.6 MB each), least recently used thrown out first: enough
+// holds at most kMax LUTs (~3.6 MB each, 20 different looks), least recently used thrown out first: enough
 // for a timeline of graded clips to play without re-baking LUTs at every cut.
 class DFLutCache {
 public:
@@ -426,11 +427,12 @@ public:
     // grain plates depend only on the grain size: shared by every instance of every effect
     static std::shared_ptr<const DFGrainPlates> grainPlates(float size) {
         static std::mutex m;
-        static std::shared_ptr<const DFGrainPlates> recent[3];
+        static std::shared_ptr<const DFGrainPlates> recent[4];
         std::lock_guard<std::mutex> lk(m);
         for (auto& p : recent) if (p && p->size == size) return p;
         auto p = std::make_shared<DFGrainPlates>();
         p->build(size);
+        recent[3] = recent[2];
         recent[2] = recent[1];
         recent[1] = recent[0];
         recent[0] = p;
@@ -443,7 +445,7 @@ public:
     static constexpr float kLo = -0.125f, kLoDisplay = -0.0625f, kHi = 1.0625f;
 
 private:
-    static const size_t kMax = 40;
+    static const size_t kMax = 60;
     struct Entry { std::vector<double> key; std::shared_ptr<const DFLut3D> lut; unsigned long age; };
     std::mutex m_;
     std::vector<Entry> entries_;
@@ -519,7 +521,9 @@ struct DFStageEval {
 // ---------------------------------------------------------------------------
 struct DFFxGeom {
     bool hal = false, core = false, bloom = false;
-    int f = 1, fc = 1;                   // grid reduction of halation + bloom, of the halation core
+    int f = 1, fb = 1, fc = 1;           // grid reduction of the halation, the bloom, the halation core
+    int cell = 1, group = 1;             // smallest / largest of them: every factor is a multiple of
+                                         // 'cell' and divides 'group'
     float sh = 0.0f, sb = 0.0f;          // gaussian sigma (full resolution pixels)
 };
 inline DFFxGeom dfFxGeom(const DFPipe& P, int W) {
@@ -528,16 +532,22 @@ inline DFFxGeom dfFxGeom(const DFPipe& P, int W) {
     if (!g.hal && !g.bloom) return g;
     g.sh = P.halRad * 0.01f * (float)W * 0.40825f;     // spiral R -> gaussian sigma
     g.sb = P.bloomRad * 0.01f * (float)W * 0.40825f;
-    // both grids use the same reduction so they share the row grouping
-    g.f = DFBlurGrid::factorFor(P.halOn ? g.sh : g.sb);
-    if (P.halOn && P.bloomOn) g.f = std::min(DFBlurGrid::factorFor(g.sh), DFBlurGrid::factorFor(g.sb));
+    // each blur on a grid that suits its own width (a wide blur on a fine grid is slow); the
+    // larger factor is a multiple of the smaller one so the energy pass fills both together
+    const int nh = g.hal ? DFBlurGrid::factorFor(g.sh) : 16, nb = g.bloom ? DFBlurGrid::factorFor(g.sb) : 16;
+    int base = std::min(nh, nb);
+    if (g.hal) g.f = base * (nh / base);
+    if (g.bloom) g.fb = base * (nb / base);
     if (g.core) {
-        // own (finer) grid; its factor divides f so row groups of the energy pass never share a grid row
+        // own (finer) grid; its factor divides the others
         // (a gaussian of >= 0.75 grid cells still samples smoothly with the bilinear read-back)
-        int fc = g.f;
-        while (fc > 1 && (g.f % fc || g.sh * 0.3f / (float)fc < 0.75f)) fc--;
+        int fc = base;
+        while (fc > 1 && (base % fc || g.sh * 0.3f / (float)fc < 0.75f)) fc--;
         g.fc = fc;
+        base = fc;
     }
+    g.cell = base;
+    g.group = std::max(g.hal ? g.f : 1, g.bloom ? g.fb : 1);
     return g;
 }
 
@@ -622,10 +632,10 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readSrc, 
     if (needFx && !energyL && view != DV_CARD) graded.acquire((size_t)W * H);
     if (needFx) {
         const DFFxGeom geo = dfFxGeom(P, W);
-        const int f = geo.f;
-        if (P.halOn) halo.init(W, H, 1, geo.sh, f);
+        const int f = geo.group;                 // rows handled by one thread: no two threads share a grid row
+        if (P.halOn) halo.init(W, H, 1, geo.sh, geo.f);
         if (core) haloCore.init(W, H, 1, geo.sh * 0.3f, geo.fc);
-        if (P.bloomOn) bloom.init(W, H, 3, geo.sb, f);
+        if (P.bloomOn) bloom.init(W, H, 3, geo.sb, geo.fb);
         const int gh = (H + f - 1) / f;
         // below this DI code value a pixel gives no energy at all (halation starts at
         // half its threshold - soft knee - on the luma, bloom at its threshold per channel):

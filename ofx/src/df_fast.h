@@ -361,14 +361,28 @@ inline bool dfGaussianRadii(float sigma, int r[3]) {
     for (int i = 0; i < n; i++) r[i] = ((i < m ? wl : wu) - 1) / 2;
     return true;
 }
+// The border pixels repeat outside the picture (once, before the 3 passes): the same result as one
+// pass with the combined kernel, which is what the GPU does (dfBlurKernel)
 inline void dfGaussian(std::vector<float>& buf, int w, int h, int C, float sigma) {
     int r[3];
     if (!dfGaussianRadii(sigma, r)) return;
-    std::vector<float> tmp;
+    const int pad = r[0] + r[1] + r[2], pw = w + 2 * pad, ph = h + 2 * pad;
+    std::vector<float> big((size_t)pw * ph * C), tmp;
+    dfParallel(ph, [&](int y) {
+        const float* s = &buf[(size_t)std::min(std::max(y - pad, 0), h - 1) * w * C];
+        float* d = &big[(size_t)y * pw * C];
+        for (int x = 0; x < pad; x++) for (int c = 0; c < C; c++) d[x * C + c] = s[c];
+        std::copy(s, s + (size_t)w * C, d + (size_t)pad * C);
+        for (int x = pad + w; x < pw; x++) for (int c = 0; c < C; c++) d[x * C + c] = s[(w - 1) * C + c];
+    }, 8);
     for (int i = 0; i < 3; i++) {
-        dfBoxPass(buf, tmp, w, h, C, r[i], true);
-        dfBoxPass(buf, tmp, w, h, C, r[i], false);
+        dfBoxPass(big, tmp, pw, ph, C, r[i], true);
+        dfBoxPass(big, tmp, pw, ph, C, r[i], false);
     }
+    dfParallel(h, [&](int y) {
+        const float* s = &big[((size_t)(y + pad) * pw + pad) * C];
+        std::copy(s, s + (size_t)w * C, &buf[(size_t)y * w * C]);
+    }, 8);
 }
 
 // Wide gaussian on a reduced grid.  The caller fills the grid with

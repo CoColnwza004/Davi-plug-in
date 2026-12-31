@@ -12,12 +12,16 @@
 #include <cstddef>
 #include <functional>
 
+#include "df_info.h"
+
 struct DFGpuPlan;
 
 // Enqueue one frame on the host's queue (id<MTLCommandQueue>); src / dst are the
 // host's id<MTLBuffer> images.  Does not wait for the GPU.  false: nothing was
 // enqueued (no Metal, kernels failed to compile ...) - use dfMetalCpuFallback.
-bool dfMetalRender(const DFGpuPlan& plan, void* queue, void* srcBuffer, void* dstBuffer);
+bool dfMetalRender(const DFGpuPlan& plan, void* queue, void* srcBuffer, void* dstBuffer, const DFInfoBox* box = nullptr);
+// GPU time of a frame (ms, average of the recent ones; every DaviFilm node of the process), 0: none yet
+double dfMetalFrameMs();
 
 // Run a CPU render on Metal images: copies both buffers to host memory, calls
 // render(srcHost, dstHost) and copies the destination back.  For the views and

@@ -101,12 +101,13 @@ struct Def {
     "Everything in this node"
 #define VIEWS "Final|Split Before-After|Halation Only|Bloom Only|Grain Only|Grain Test Card|Difference (film FX)|" \
               "Halation Mask|Look Without Halation-Bloom-Grain|False Color IRE|False Color Stops|Greyscale Luma|" \
-              "Greyscale Zones|Zebra|Clipping Check|Red Channel|Green Channel|Blue Channel|Saturation Map"
+              "Greyscale Zones|Zebra|Clipping Check|Red Channel|Green Channel|Blue Channel|Saturation Map|Performance Info (GPU - CPU, speed)"
 
 const Def kDefs[PARAM_COUNT] = {
     {VIEW, "view", "View", 'c', 0, 0, 0, G_VIEW, VIEWS,
      "What you see.  Final = the grade.  The other views show what halation, bloom and grain do, "
-     "or analyse the picture (false colour, greyscale, zebra ...).  Set back to Final before rendering."},
+     "or analyse the picture (false colour, greyscale, zebra ...).  Performance Info = the final picture with the "
+     "engine in use (GPU or CPU), the time this plug-in needs and the real playback speed.  Set back to Final before rendering."},
     {SPLIT, "split", "Split Position", 'd', 0.5, 0, 1, G_VIEW, nullptr, "Split view: left = grade without film effects, right = final."},
     {BOOST, "viewBoost", "View Boost", 'd', 2, 1, 10, G_VIEW, nullptr, "Makes halation / bloom / grain views easier to see."},
     {LEGEND, "legend", "Show Legend", 'b', 1, 0, 1, G_VIEW, nullptr, "Colour legend at the bottom of false colour views."},
@@ -423,6 +424,71 @@ std::string presetOptions() {
 // ---------------------------------------------------------------------------
 //  colour stages (exactly the chain of DCTL nodes 01..07 / 08)
 // ---------------------------------------------------------------------------
+//  The plug-ins made from the table above:
+//    All-in-One : everything
+//    Color      : log -> grade -> film -> print -> display.  No halation / bloom / grain: per pixel
+//                 colour only, the lightest node
+//    Texture    : halation, bloom, grain, gate weave on a graded (display) picture; goes after Color,
+//                 on one clip or once on a whole timeline / adjustment clip
+//  Parameters a plug-in does not show keep a fixed value.
+// ---------------------------------------------------------------------------
+enum Variant { V_ALL, V_COLOR, V_TEXTURE, V_COUNT };
+struct VariantInfo { const char* id; const char* label; const char* description; };
+const VariantInfo kVariants[V_COUNT] = {
+    {"com.davifilm.AllInOne", "DaviFilm All-in-One",
+     "Every DaviFilm tool in one node: camera log input, white balance, contrast, RGB mixer, "
+     "colour separation, tone, film stock, halation, bloom, grain, display output, plus "
+     "false colour / greyscale / effect views."},
+    {"com.davifilm.Color", "DaviFilm Color (light)",
+     "The colour half of DaviFilm All-in-One: camera log input, balance, contrast, colour tools, film negative, "
+     "print and display output - without halation, bloom and grain.  Very light.  Add DaviFilm Texture on the "
+     "next node for those."},
+    {"com.davifilm.Texture", "DaviFilm Texture (halation + grain)",
+     "The texture half of DaviFilm All-in-One: halation, bloom, grain, gate weave and flicker with the character "
+     "of the chosen stock, for a picture that is already graded (Rec.709 ...).  Put it after DaviFilm Color or any "
+     "other grade, or once on an adjustment clip; switch it off while editing."},
+};
+bool shows(Variant k, const Def& d) {
+    const bool texture = d.group == G_HAL || d.group == G_BLOOM || d.group == G_GRAIN;
+    if (k == V_ALL) return true;
+    if (d.id == NODE_ROLE) return false;
+    if (k == V_COLOR) return !texture;
+    return texture || d.group == G_VIEW || d.id == LOOK_PRESET || d.id == STOCK || d.id == PROCESS || d.id == PROC_AMT || d.id == DISPLAY;
+}
+// value of a parameter the plug-in does not show
+double hiddenValue(Variant k, const Def& d) {
+    if (k == V_COLOR && (d.id == HAL_ON || d.id == BLOOM_ON || d.id == GRAIN_ON || d.id == GATE_WEAVE || d.id == FLICKER)) return 0.0;
+    return d.def;
+}
+const char* groupLabel(Variant k, int g) {
+    if (k != V_ALL && g == G_PRESET) return "Look Preset";
+    if (k == V_TEXTURE && g == G_FILM) return "Film Stock  (grain + halation character)";
+    if (k == V_TEXTURE && g == G_OUT) return "Picture Format  (of the graded picture)";
+    const char* l = kGroupNames[g][1];
+    if (k == V_TEXTURE) if (const char* dot = std::strstr(l, ". ")) return dot + 2;       // no section numbers
+    return l;
+}
+
+// DaviFilm Texture: graded display picture <-> scene light in DaVinci Intermediate, exact inverses
+// of each other (the neutral film curve per channel), so highlights glow like light, not like paint
+DFMat3 invert(const DFMat3& m) {
+    const float3 a = df_mul(m, make_float3(1, 0, 0)), b = df_mul(m, make_float3(0, 1, 0)), c = df_mul(m, make_float3(0, 0, 1));
+    auto cross = [](float3 p, float3 q) { return make_float3(p.y * q.z - p.z * q.y, p.z * q.x - p.x * q.z, p.x * q.y - p.y * q.x); };
+    const float3 r0 = cross(b, c), r1 = cross(c, a), r2 = cross(a, b);
+    const float d = 1.0f / (a.x * r0.x + a.y * r0.y + a.z * r0.z);
+    return df_m3(r0.x * d, r0.y * d, r0.z * d, r1.x * d, r1.y * d, r1.z * d, r2.x * d, r2.y * d, r2.z * d);
+}
+float3 displayToDI(float3 v, int disp, const DFMat3& toDwg) {
+    auto f = [&](float x) { return df_tone_inverse(df_display_decode(df_clamp(x, 0.0f, 1.0f), disp), DF_TONE_C, DF_TONE_MID, DF_TONE_TOE, DF_TONE_WHITE); };
+    return df_di_encode3(df_mul(toDwg, make_float3(f(v.x), f(v.y), f(v.z))));
+}
+float3 diToDisplayLinear(float3 di, const DFMat3& toDisplay) {
+    const float3 l = df_mul(toDisplay, df_di_decode3(di));
+    auto f = [](float x) { return x <= 0.0f ? x : df_tone_apply(x, DF_TONE_C, DF_TONE_MID, DF_TONE_TOE, DF_TONE_WHITE); };
+    return make_float3(f(l.x), f(l.y), f(l.z));
+}
+
+// ---------------------------------------------------------------------------
 struct GradeParams { double v[PARAM_COUNT]; };
 
 // sections left at their neutral values are skipped (they would not change the picture)
@@ -480,7 +546,7 @@ float3 aioGrade(const GradeParams& g, float3 c) {
 
 class AllInOneEffect : public DFEffectBase {
 public:
-    explicit AllInOneEffect(OfxImageEffectHandle h) : DFEffectBase(h) {}
+    AllInOneEffect(OfxImageEffectHandle h, Variant k) : DFEffectBase(h), kind_(k) {}
 
     void render(const OFX::RenderArguments& args) override {
         GradeParams g;
@@ -489,11 +555,20 @@ public:
         auto f = [&](Param p) { return (float)v[p]; };
         auto on = [&](Param p) { return v[p] > 0.5; };
 
+        const bool texture = kind_ == V_TEXTURE;       // the picture is graded already: no colour stages
         DFPipe P;
-        P.grade.name = "aio.grade";
-        P.grade.fn = [g](float3 c) { return aioGrade(g, c); };
-        for (int p = CAMERA; p <= DENSITY; p++) P.grade.key.push_back(v[p]);
-        P.grade.key.push_back(on(FILM_ON) ? v[FILM_EXPO] : 0.0);
+        if (texture) {
+            const int disp = (int)v[DISPLAY];
+            const DFMat3 toDwg = invert(df_dwg_to_display(disp));
+            P.grade.name = "texture.in";
+            P.grade.fn = [=](float3 c) { return displayToDI(c, disp, toDwg); };
+            P.grade.key = {(double)disp};
+        } else {
+            P.grade.name = "aio.grade";
+            P.grade.fn = [g](float3 c) { return aioGrade(g, c); };
+            for (int p = CAMERA; p <= DENSITY; p++) P.grade.key.push_back(v[p]);
+            P.grade.key.push_back(on(FILM_ON) ? v[FILM_EXPO] : 0.0);
+        }
 
         // black & white picture: monochrome switch, a B&W negative or a B&W print.
         // Everything after it stays neutral (no colour grain, halation, print tint).
@@ -503,7 +578,7 @@ public:
         const int print = std::min(std::max((int)v[PRINT], 0), DF_PRINT_COUNT - 1);
         const bool monoSwitch = on(MIX_ON) && on(MONO);
         DFStock neg = df_process_stock(df_neg_stock(on(FILM_ON) ? stock : DF_STOCK_NEUTRAL), on(FILM_ON) ? proc : 0, procAmt);
-        const bool printOn = on(OUT_ON) && print != DF_PRINT_NONE;
+        const bool printOn = !texture && on(OUT_ON) && print != DF_PRINT_NONE;
         const bool mono = monoSwitch || (on(FILM_ON) && neg.mono > 0.5f) || (printOn && df_print_stock(print).mono > 0.5f);
 
         const bool phys = (int)v[FILM_MODEL] == 0;
@@ -511,7 +586,7 @@ public:
         // the negative the print stage reads (no film section = the ideal neutral negative)
         const int pStock = on(FILM_ON) ? stock : 0, pProc = on(FILM_ON) ? proc : 0;
         const float pAmt = on(FILM_ON) ? procAmt : 1.0f, pCon = on(FILM_ON) ? f(FILM_CON) : 1.0f;
-        if (on(FILM_ON)) {
+        if (on(FILM_ON) && !texture) {
             const float st = f(STRENGTH), co = f(FILM_CON), sa = f(FILM_SAT), wa = f(WARMTH);
             P.film.name = phys ? "film.phys" : "film";
             if (phys) {
@@ -525,7 +600,15 @@ public:
             }
             P.film.key = {(double)stock, (double)proc, procAmt, st, co, sa, wa, (double)fm};
         }
-        if (on(OUT_ON)) {
+        if (texture) {
+            const int disp = (int)v[DISPLAY];
+            const DFMat3 toDisplay = df_dwg_to_display(disp);
+            P.output.name = "texture.out";
+            P.output.fn = [=](float3 d) { return diToDisplayLinear(d, toDisplay); };
+            P.output.key = {(double)disp};
+            P.output.encode = disp;
+            P.output.gamut = 1.0f;
+        } else if (on(OUT_ON)) {
             const int disp = (int)v[DISPLAY], curve = (int)v[CURVE];
             const float oc = f(OUT_CON), mid = f(MID_GREY), toe = f(TOE), wh = f(WHITE), os = f(OUT_SAT), hp = f(HUE_PRESERVE), ga = f(GAMUT);
             const int mo = mono ? 1 : 0;
@@ -593,7 +676,8 @@ public:
             P.inspectOut.encode = DF_DISP_REC709_G24;
             P.inspectOut.gamut = 1.0f;
         }
-        const int view = (int)v[VIEW];
+        P.info = (int)v[VIEW] == DV_COUNT;             // Performance Info = the final picture + text
+        const int view = P.info ? DV_FINAL : (int)v[VIEW];
         const bool card = view == DV_CARD;
         // film format: grain size (from the stock and the picture width) and strength, halation spread
         const int fmt = (int)v[FORMAT];
@@ -651,9 +735,15 @@ public:
     }
 
 private:
-    void setB(const char* n, bool x) { fetchBooleanParam(n)->setValue(x); }
-    void setC(const char* n, int x) { fetchChoiceParam(n)->setValue(x); }
-    void setD(const char* n, double x) { fetchDoubleParam(n)->setValue(x); }
+    // (a preset also sets parameters this plug-in does not have)
+    bool has(const std::string& n) const {
+        for (const Def& d : kDefs) if (n == d.name) return shows(kind_, d);
+        return false;
+    }
+    void setB(const char* n, bool x) { if (has(n)) fetchBooleanParam(n)->setValue(x); }
+    void setC(const char* n, int x) { if (has(n)) fetchChoiceParam(n)->setValue(x); }
+    void setD(const char* n, double x) { if (has(n)) fetchDoubleParam(n)->setValue(x); }
+    void setI(const char* n, int x) { if (has(n)) fetchIntParam(n)->setValue(x); }
 
     void applyPreset(const LookPreset& L) {
         setB("filmOn", true); setC("stock", L.stock); setC("process", L.process); setD("processAmount", 1);
@@ -685,7 +775,7 @@ private:
                 if (d.type == 'd') setD(d.name, x);
                 else if (d.type == 'b') setB(d.name, x > 0.5);
                 else if (d.type == 'c') setC(d.name, (int)x);
-                else fetchIntParam(d.name)->setValue((int)x);
+                else setI(d.name, (int)x);
             }
         }
     }
@@ -708,6 +798,7 @@ private:
 
     void fetchAll(double t, double* v) {
         for (const Def& d : kDefs) {
+            if (!shows(kind_, d)) { v[d.id] = hiddenValue(kind_, d); continue; }
             switch (d.type) {
             case 'd': { double x = 0; fetchDoubleParam(d.name)->getValueAtTime(t, x); v[d.id] = x; break; }
             case 'i': { int x = 0; fetchIntParam(d.name)->getValueAtTime(t, x); v[d.id] = x; break; }
@@ -716,19 +807,19 @@ private:
             }
         }
     }
+
+    const Variant kind_;
 };
 
-class AllInOneFactory : public OFX::PluginFactoryHelper<AllInOneFactory> {
+template <Variant K>
+class AllInOneFactory : public OFX::PluginFactoryHelper<AllInOneFactory<K>> {
 public:
-    AllInOneFactory() : OFX::PluginFactoryHelper<AllInOneFactory>("com.davifilm.AllInOne", DF_VERSION_MAJOR, DF_VERSION_MINOR) {}
+    AllInOneFactory() : OFX::PluginFactoryHelper<AllInOneFactory<K>>(kVariants[K].id, DF_VERSION_MAJOR, DF_VERSION_MINOR) {}
     void load() override {}
     void unload() override { DFThreadPool::get().shutdown(); DFFrameBuffer::purge(); }
 
     void describe(OFX::ImageEffectDescriptor& desc) override {
-        dfDescribeCommon(desc, "DaviFilm All-in-One",
-                         "Every DaviFilm tool in one node: camera log input, white balance, contrast, RGB mixer, "
-                         "colour separation, tone, film stock, halation, bloom, grain, display output, plus "
-                         "false colour / greyscale / effect views.", "DaviFilm");
+        dfDescribeCommon(desc, kVariants[K].label, kVariants[K].description, "DaviFilm");
         dfDescribeGpu(desc);
     }
 
@@ -737,12 +828,18 @@ public:
         OFX::PageParamDescriptor* page = desc.definePageParam("Controls");
         OFX::GroupParamDescriptor* groups[G_COUNT];
         for (int i = 0; i < G_COUNT; i++) {
+            groups[i] = nullptr;
+            bool used = false;
+            for (const Def& d : kDefs) used = used || (d.group == i && shows(K, d));
+            if (!used) continue;
+            const char* label = groupLabel(K, i);
             groups[i] = desc.defineGroupParam(kGroupNames[i][0]);
-            groups[i]->setLabels(kGroupNames[i][1], kGroupNames[i][1], kGroupNames[i][1]);
-            groups[i]->setOpen(kGroupNames[i][2][0] == '1');
+            groups[i]->setLabels(label, label, label);
+            groups[i]->setOpen(kGroupNames[i][2][0] == '1' || K == V_TEXTURE);
             if (page) page->addChild(*groups[i]);
         }
         for (const Def& d : kDefs) {
+            if (!shows(K, d)) continue;
             OFX::ParamDescriptor* pd = nullptr;
             if (d.type == 'd') {
                 OFX::DoubleParamDescriptor* p = desc.defineDoubleParam(d.name);
@@ -781,13 +878,17 @@ public:
     }
 
     OFX::ImageEffect* createInstance(OfxImageEffectHandle handle, OFX::ContextEnum) override {
-        return new AllInOneEffect(handle);
+        return new AllInOneEffect(handle, K);
     }
 };
 
 }  // namespace
 
 void dfRegisterAllInOne(OFX::PluginFactoryArray& ids) {
-    static AllInOneFactory f;
-    ids.push_back(&f);
+    static AllInOneFactory<V_ALL> all;
+    static AllInOneFactory<V_COLOR> color;
+    static AllInOneFactory<V_TEXTURE> texture;
+    ids.push_back(&all);
+    ids.push_back(&color);
+    ids.push_back(&texture);
 }

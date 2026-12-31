@@ -2,6 +2,7 @@
 //  DaviFilm OFX  -  OpenFX plug-in bundle for DaVinci Resolve (and other hosts)
 //
 //  Group "DaviFilm"        : DaviFilm All-in-One (every tool in one node)
+//                            DaviFilm Color + DaviFilm Texture (the same, split in two)
 //                            DaviFilm RapidGrade
 //  Group "DaviFilm Nodes"  : one effect per DCTL, for the node-by-node PowerGrade
 //
@@ -14,6 +15,8 @@
 // =============================================================================
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -180,6 +183,27 @@ private:
     void renderPerPixel(const OFX::RenderArguments&, N&, std::true_type) { OFX::throwSuiteStatusException(kOfxStatFailed); }
 
     void renderPerPixel(const OFX::RenderArguments& args, N& node, std::false_type) {
+#ifdef DF_HAS_METAL
+        if (N::pure && args.isEnabledMetalRender) {       // GPU images: the same LUT in the GPU kernels
+            DFPipe P;
+            DFStage& st = P.output;
+            st.name = N::file();
+            node.key(st.key);
+            const int disp = nodeDisplay(node, 0);
+            if (disp >= 0) {
+                st.fn = [node, disp](float3 c) mutable {
+                    float3 o = node.transform(0, 0, 0, 0, c.x, c.y, c.z);
+                    return make_float3(df_display_decode(o.x, disp), df_display_decode(o.y, disp), df_display_decode(o.z, disp));
+                };
+                st.encode = disp;
+                st.gamut = 0.0f;
+            } else {
+                st.fn = [node](float3 c) mutable { return node.transform(0, 0, 0, 0, c.x, c.y, c.z); };
+            }
+            renderPipe(args, P);
+            return;
+        }
+#endif
         if (N::pure) {
             // colour-only node: one 3D LUT lookup per pixel (exact where a LUT is not accurate)
             DFStage st;
@@ -230,7 +254,7 @@ public:
     void describe(OFX::ImageEffectDescriptor& desc) override {
         const bool rapid = std::strstr(N::file(), "RapidGrade") != nullptr;
         dfDescribeCommon(desc, N::label(), N::description(), rapid ? "DaviFilm" : "DaviFilm Nodes");
-        if (DFUsesEngine<N>::value) dfDescribeGpu(desc);
+        if (DFUsesEngine<N>::value || (N::pure && !N::textured)) dfDescribeGpu(desc);
     }
 
     void describeInContext(OFX::ImageEffectDescriptor& desc, OFX::ContextEnum) override {
@@ -345,6 +369,31 @@ void DFFrameIO::writeRow(int yTop, const float3* row) const {
     }
 }
 
+static double nowMs() {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+DFInfoBox DFEffectBase::infoBox(const char* engine, int w, int h, double ms) {
+    char t[3][64];
+    std::snprintf(t[0], sizeof t[0], "SIZE: %d X %d", w, h);
+    if (ms > 0.0) std::snprintf(t[1], sizeof t[1], "DAVIFILM: %.1f MS PER FRAME", ms);
+    else std::snprintf(t[1], sizeof t[1], "DAVIFILM: -");
+    const double fps = rate_.tick();
+    if (fps > 0.0) std::snprintf(t[2], sizeof t[2], "PLAYBACK: %.1f FPS", fps);
+    else std::snprintf(t[2], sizeof t[2], "PLAYBACK: PRESS PLAY");
+    return dfInfoBox({std::string("ENGINE: ") + engine, t[0], t[1], t[2]}, w);
+}
+
+// text box at the top left of a picture in host memory
+static void drawInfo(const DFInfoBox& box, float* dst, int row, int dc, int w, int h) {
+    for (int y = 0; y < box.h; y++) for (int x = 0; x < box.w; x++) {
+        const int r = h - 9 - y, c = 8 + x;
+        if (r < 0 || c >= w) continue;
+        float* o = dst + (size_t)r * row + (size_t)c * dc;
+        for (int k = 0; k < 3; k++) o[k] = box.px[(size_t)y * box.w + x] ? 0.9f : o[k] * 0.2f;
+    }
+}
+
 void DFEffectBase::renderPipe(const OFX::RenderArguments& args, const DFPipe& P) {
 #ifdef DF_HAS_METAL
     if (args.isEnabledMetalRender) { renderPipeMetal(args, P); return; }
@@ -353,9 +402,16 @@ void DFEffectBase::renderPipe(const OFX::RenderArguments& args, const DFPipe& P)
     DFFrameIO io;
     if (!io.open(srcClip_, dstClip_, args)) return;
     prof.lap("fetch images");
+    const double t0 = nowMs();
     dfRender(P, luts_, io.width, io.height,
              [&io](int y, float3* row) { io.readRow(y, row); },
              [&io](int y, const float3* row) { io.writeRow(y, row); });
+    cpuMs_ = nowMs() - t0;
+    if (P.info) {
+        const OfxRectI d = io.dst->getBounds();
+        float* o = (float*)io.dst->getPixelAddress(d.x1, d.y1);
+        if (o) drawInfo(infoBox("CPU", io.width, io.height, cpuMs_), o, io.dst->getRowBytes() / 4, io.dc, d.x2 - d.x1, d.y2 - d.y1);
+    }
 }
 
 #ifdef DF_HAS_METAL
@@ -389,10 +445,13 @@ void DFEffectBase::renderPipeMetal(const OFX::RenderArguments& args, const DFPip
     DFGpuPlan plan;
     if (P.gpu && dfGpuPlan(P, luts_, im, plan)) {
         prof.lap("luts");
-        if (dfMetalRender(plan, args.pMetalCmdQ, sbuf, dbuf)) { prof.lap("gpu (enqueued)"); return; }
+        DFInfoBox box;
+        if (P.info) box = infoBox("GPU (METAL)", im.W, im.H, dfMetalFrameMs());
+        if (dfMetalRender(plan, args.pMetalCmdQ, sbuf, dbuf, P.info ? &box : nullptr)) { prof.lap("gpu (enqueued)"); return; }
     }
     // views / settings the GPU does not cover: the CPU engine on host copies of the images
     const DFGpuImages L = im;
+    const double t0 = nowMs();
     const bool ok = dfMetalCpuFallback(args.pMetalCmdQ, sbuf, dbuf, [&](const float* s, float* d) {
         dfRender(P, luts_, L.W, L.H,
                  [&](int y, float3* row) {
@@ -412,6 +471,8 @@ void DFEffectBase::renderPipeMetal(const OFX::RenderArguments& args, const DFPip
                          if (L.dc == 4) o[3] = L.sc == 4 ? sp[x * L.sc + 3] : 1.0f;
                      }
                  });
+        cpuMs_ = nowMs() - t0;
+        if (P.info) drawInfo(infoBox("CPU (COPIED FROM GPU)", L.W, L.H, cpuMs_), d, L.dstRow, L.dc, L.dstW, L.dstH);
     });
     if (!ok) OFX::throwSuiteStatusException(kOfxStatFailed);
     prof.lap("cpu on gpu images");

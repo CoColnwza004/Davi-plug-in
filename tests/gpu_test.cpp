@@ -182,25 +182,38 @@ int main(int argc, char** argv) {
     }
 #ifdef DF_TEST_METAL
     if (gpu) {
-        // speed at UHD: the CPU engine vs the GPU (default look + bloom)
-        const int UW = 3840, UH = 2160;
-        const std::vector<float> usrc = makePicture(UW, UH);
-        std::vector<float> uout((size_t)UW * UH * 4);
-        DFPipe P = basePipe(UW, 11, 1, DF_DISP_REC709_G24);
-        P.bloomOn = true; P.bloomAmt = 0.2f;
-        DFGpuImages ui = im;
-        ui.W = UW; ui.H = UH; ui.srcRow = ui.dstRow = UW * 4; ui.dstW = UW; ui.dstH = UH; ui.winX1 = UW; ui.winY1 = UH;
-        DFGpuPlan plan;
-        dfGpuPlan(P, cache, ui, plan);
-        double gbest = 1e30, cbest = 1e30;
-        for (int k = 0; k < 5; k++) { double g = 0; dfMetalTestRun(gpu, plan, usrc.data(), uout.data(), UW, UH, &g); gbest = std::min(gbest, g); }
-        for (int k = 0; k < 3; k++) {
-            double t0 = nowMs();
-            dfRender(P, cache, UW, UH, [&](int y, float3* row) { for (int x = 0; x < UW; x++) row[x] = make_float3(usrc[((size_t)y * UW + x) * 4], usrc[((size_t)y * UW + x) * 4 + 1], usrc[((size_t)y * UW + x) * 4 + 2]); },
-                     [&](int, const float3*) {});
-            cbest = std::min(cbest, nowMs() - t0);
+        // speed: the GPU at UHD / HD for each part of the look, and the CPU engine
+        const int sizes[2][2] = {{3840, 2160}, {1920, 1080}};
+        for (auto& sz : sizes) {
+            const int UW = sz[0], UH = sz[1];
+            const std::vector<float> usrc = makePicture(UW, UH);
+            std::vector<float> uout((size_t)UW * UH * 4);
+            DFGpuImages ui = im;
+            ui.W = UW; ui.H = UH; ui.srcRow = ui.dstRow = UW * 4; ui.dstW = UW; ui.dstH = UH; ui.winX1 = UW; ui.winY1 = UH;
+            for (int v = 0; v < 5; v++) {
+                DFPipe P = basePipe(UW, 11, 1, DF_DISP_REC709_G24);
+                static const char* names[5] = {"colour only", "+ grain", "+ halation", "+ grain + halation (default look)", "+ bloom + halation core (everything)"};
+                P.grainOn = v == 1 || v >= 3;
+                P.halOn = v >= 2;
+                if (v == 4) { P.bloomOn = true; P.bloomAmt = 0.2f; P.halCore = 0.4f; }
+                DFGpuPlan plan;
+                dfGpuPlan(P, cache, ui, plan);
+                double gbest = 1e30;
+                for (int k = 0; k < 6; k++) { double g = 0; dfMetalTestRun(gpu, plan, usrc.data(), uout.data(), UW, UH, &g); if (g > 0) gbest = std::min(gbest, g); }
+                std::printf("SPEED %4d x %4d  GPU %6.2f ms/frame", UW, UH, gbest);
+                if (v >= 3) {
+                    double cbest = 1e30;
+                    for (int k = 0; k < 3; k++) {
+                        double t0 = nowMs();
+                        dfRender(P, cache, UW, UH, [&](int y, float3* row) { for (int x = 0; x < UW; x++) row[x] = make_float3(usrc[((size_t)y * UW + x) * 4], usrc[((size_t)y * UW + x) * 4 + 1], usrc[((size_t)y * UW + x) * 4 + 2]); },
+                                 [&](int, const float3*) {});
+                        cbest = std::min(cbest, nowMs() - t0);
+                    }
+                    std::printf("   CPU engine %6.1f", cbest);
+                }
+                std::printf("   %s\n", names[v]);
+            }
         }
-        std::printf("UHD 3840x2160 default look + bloom:  CPU engine %.1f ms/frame,  GPU (Metal) %.2f ms/frame\n", cbest, gbest);
         dfMetalTestClose(gpu);
     }
 #endif
