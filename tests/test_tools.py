@@ -539,7 +539,7 @@ check(np.abs(step(v, 6) - [0.05, 0.05, 0.25]).max() < 0.02 and patch(v, RED)[0] 
 section("D  Separate nodes, Grain / Halation, RapidGrade")
 # =============================================================================
 ids = [l.split()[0] for l in subprocess.run([HOST, "list"], capture_output=True, text=True, check=True).stdout.splitlines()]
-check(len(ids) == 14 and AIO in ids, f"{len(ids)} plug-ins registered (All-in-One + RapidGrade + 12 PowerGrade nodes)")
+check(len(ids) == 16 and {AIO, "com.davifilm.Color", "com.davifilm.Texture"} <= set(ids), f"{len(ids)} plug-ins registered (All-in-One, Color, Texture, RapidGrade + 12 PowerGrade nodes)")
 rg = ofx("com.davifilm.DaviFilm_RapidGrade", CHART, uiGrainAmt=0)
 rd = ti.read_pfm(dctl("DaviFilm_RapidGrade.dctl", CHART, uiGrainAmt=0))
 check(np.abs(rg - rd).mean() < 2e-3, f"RapidGrade == its DCTL (mean err {np.abs(rg - rd).mean():.5f})")
@@ -558,7 +558,7 @@ bad[5:15, :, 0] = np.nan; bad[20:30, :, 1] = np.inf; bad[35:45, :, 2] = -np.inf
 bad[50:60] = 1e30; bad[65:75] = -1e30; bad[:, 100:110] = np.nan
 pb = save("nan_inf", bad)
 for pid in ids:
-    views = range(19) if pid == AIO else [0]
+    views = range(20) if pid == AIO else [0]
     ok, why = True, ""
     for view in views:
         try:
@@ -569,6 +569,37 @@ for pid in ids:
     check(ok, f"{pid.split('.')[-1]}: NaN / Inf / huge input -> no crash, finite output" + ("" if ok else f"  ({why})"))
 
 # =============================================================================
+# =============================================================================
+section("D2  DaviFilm Color + DaviFilm Texture (the All-in-One split in two)")
+# =============================================================================
+COLOR, TEXTURE = "com.davifilm.Color", "com.davifilm.Texture"
+c_, a_ = ofx(COLOR, CHART), aio(CHART, halOn=0, bloomOn=0, grainOn=0)
+check(np.array_equal(c_, a_), "Color == All-in-One without halation / bloom / grain (every pixel identical)")
+names = lambda pid: {p[0] for p in params(pid)}
+nA, nC, nT = names(AIO), names(COLOR), names(TEXTURE)
+check(nA - {"nodeRole"} == nC | nT, "Color and Texture together have every All-in-One parameter")
+check(not {"halAmount", "grainAmount", "bloomAmount", "gateWeave"} & nC and not {"exposure", "print", "contrast"} & nT, "each one only shows its own tools")
+GRADED = save("graded", c_)
+for disp in range(6):
+    t_ = ofx(TEXTURE, GRADED, halOn=0, bloomOn=0, grainOn=0, display=disp)
+    check(np.array_equal(t_.astype(np.float32), c_.astype(np.float32)), f"Texture with everything off changes nothing (display {disp})")
+d0_ = ofx(COLOR, DISC)
+h1_ = ofx(TEXTURE, save("graded_disc", d0_), grainOn=0)
+r_ = ring(h1_, 8, 12) - ring(d0_, 8, 12)
+check(r_[0] > 0.02 and r_[0] > r_[1] > r_[2] - 1e-3, f"Texture halation: a red glow around the light {np.round(r_, 3)}")
+check(np.abs(far(h1_) - far(d0_)).max() < 1e-6, "Texture halation: far from lights the picture is untouched")
+ref_ = ring(aio(DISC, grainOn=0), 8, 12) - ring(aio(DISC, grainOn=0, halOn=0), 8, 12)
+check(0.4 < r_[0] / ref_[0] < 2.5, f"Texture halation is about as strong as the All-in-One's ({r_[0]:.3f} / {ref_[0]:.3f})")
+f0_ = ofx(COLOR, FLAT)
+gf_ = save("graded_flat", f0_)
+g_ = [ofx(TEXTURE, gf_, frame=f, halOn=0) - f0_ for f in (0, 1)]
+ga_ = (aio(FLAT, halOn=0) - aio(FLAT, halOn=0, grainOn=0))[:, 20:220]
+gs_ = g_[0][:, 20:220].std() / ga_.std()
+check(0.6 < gs_ < 1.6 and abs(g_[0].mean()) < 2e-3, f"Texture grain is about as strong as the All-in-One's (x{gs_:.2f})")
+check(not np.array_equal(g_[0], g_[1]), "Texture grain moves from frame to frame")
+i_, f_ = aio(CHART, view=19), aio(CHART)
+check(np.array_equal(i_[120:], f_[120:]) and not np.array_equal(i_[:60, :200], f_[:60, :200]), "Performance Info: the final picture + a text box")
+
 if not QUICK:
     section("E  Robustness: every parameter at min / max, every menu entry, odd frame sizes")
     small = save("small", logc3(ti.to_dwg(ti.scene(240, 135))))
@@ -590,19 +621,19 @@ if not QUICK:
         img = np.random.default_rng(1).uniform(0.05, 0.9, (h_, w_, 3)).astype(np.float32)
         p = save(f"size{w_}x{h_}", img)
         ok = True
-        for view in range(19):
+        for view in range(20):
             try:
                 o = aio(p, view=view, bloomAmount=0.5)
                 ok &= bool(np.isfinite(o).all()) and o.shape == (h_, w_, 3)
             except RuntimeError:
                 ok = False
-        check(ok, f"All-in-One {w_}x{h_} picture, all 19 views")
+        check(ok, f"All-in-One {w_}x{h_} picture, all 20 views")
 
     section("F  Speed (this machine: %d CPU threads)" % os.cpu_count())
     for name, w_, h_ in (("HD 1920x1080", 1920, 1080), ("UHD 3840x2160", 3840, 2160)):
         big = np.repeat(np.repeat(ti.logc3_encode(ti.to_dwg(ti.scene()) @ TO_AWG3), h_ // 540, 0), w_ // 960, 1).astype(np.float32)
         p = save("speed", big)
-        for pid in (AIO, "com.davifilm.DaviFilm_RapidGrade"):
+        for pid in (AIO, COLOR, TEXTURE, "com.davifilm.DaviFilm_RapidGrade"):
             r = subprocess.run([HOST, "render", pid, p, os.devnull, "0"], capture_output=True, text=True,
                                env=dict(os.environ, DF_BENCH_FRAMES="6"))
             ms = float(r.stdout.split("then ")[1].split()[0])

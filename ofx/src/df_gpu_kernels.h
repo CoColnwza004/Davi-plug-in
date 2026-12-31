@@ -10,9 +10,8 @@
 //
 //  Written for the unified memory of Apple chips, where bandwidth is shared
 //  with the video decoder and every other effect: the picture is read twice
-//  and written once, there is NO full resolution scratch buffer, tables are
-//  half floats read as vectors, and indices are 32 bit (64 bit integers are
-//  emulated on the GPU).
+//  and written once, there is NO full resolution scratch buffer (that was
+//  100 MB per UHD frame), LUT nodes are read as vectors, and indices are 32 bit.
 //
 //    energy : one thread per small cell: grade its pixels, box average of the
 //             halation / bloom light                       (only with halation / bloom)
@@ -36,11 +35,7 @@ using namespace metal;
 #define DFK_BITS(v) as_type<uint>(v)
 typedef uint dfk_uint;
 typedef float4 dfk4;                 // grid cell: halation light, bloom r g b
-#if DFK_LUT_HALF
-typedef half4 dfk_lut_t;             // LUT node
-#else
-typedef float4 dfk_lut_t;
-#endif
+typedef float4 dfk_lut_t;            // LUT node (half floats: no faster, and visibly less exact)
 typedef half dfk_plate_t;            // grain plate value
 #define DFK_MAKE4(a, b, c, d) float4((a), (b), (c), (d))
 #else
@@ -136,10 +131,6 @@ inline float3 dfk_encode3(float3 c) { return DFK_F3(dfk_di_encode(c.x), dfk_di_e
 // source pixel (x, yTop), yTop = 0 is the top row of the picture
 inline float3 dfk_src(DFK_CON const DFKParams& p, DFK_DEV const float* s, int x, int yTop) {
     const int i = (p.H - 1 - yTop) * p.srcRow + x * p.sc;
-#ifdef DFK_VEC
-    const float3 v = float3(*(device const packed_float3*)(s + i));
-    return DFK_F3(dfk_sane(v.x), dfk_sane(v.y), dfk_sane(v.z));
-#endif
     return DFK_F3(dfk_sane(s[i]), dfk_sane(s[i + 1]), dfk_sane(s[i + 2]));
 }
 
@@ -327,12 +318,6 @@ inline void dfk_final_px(DFK_CON const DFKParams& p, DFK_DEV const float* src, D
         }
     }
     const int o = dy * p.dstRow + dx * p.dc;
-#ifdef DFK_VEC
-    if (p.dc == 4) {
-        *(device packed_float4*)(dst + o) = packed_float4(dfk_sane_out(t.x), dfk_sane_out(t.y), dfk_sane_out(t.z), p.sc == 4 ? src[row * p.srcRow + x * p.sc + 3] : 1.0f);
-        return;
-    }
-#endif
     dst[o] = dfk_sane_out(t.x); dst[o + 1] = dfk_sane_out(t.y); dst[o + 2] = dfk_sane_out(t.z);
     if (p.dc == 4) dst[o + 3] = p.sc == 4 ? src[row * p.srcRow + x * p.sc + 3] : 1.0f;
 }

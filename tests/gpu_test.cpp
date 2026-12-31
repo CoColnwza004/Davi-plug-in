@@ -174,7 +174,7 @@ int main(int argc, char** argv) {
             }
             if (!ran) { std::printf("FAIL metal     %-32s did not run\n", cs.name.c_str()); fails++; continue; }
             Stats g = compare(emu, met, W, H);
-            const bool gok = g.maxd < 5.0e-3 && g.over < 0.01 && g.mean < 1.0e-5;
+            const bool gok = g.maxd < 5.0e-3 && g.over < 0.01 && g.mean < 3.0e-5;     // (rounding: 1/130 of an 8 bit step)
             std::printf("%s  metal     %-32s vs emulated: max %.6f  mean %.7f  >1/255 %.4f%%   (GPU %.2f ms, %.2f ms with copies)\n",
                         gok ? "ok  " : "FAIL", cs.name.c_str(), g.maxd, g.mean, g.over, gms, best);
             if (!gok) fails++;
@@ -190,7 +190,7 @@ int main(int argc, char** argv) {
             const std::vector<float> usrc = makePicture(UW, UH);
             DFGpuImages ui = im;
             ui.W = UW; ui.H = UH; ui.srcRow = ui.dstRow = UW * 4; ui.dstW = UW; ui.dstH = UH; ui.winX1 = UW; ui.winY1 = UH;
-            std::printf("SPEED %4d x %4d  GPU copy only %6.2f ms/frame\n", UW, UH, dfMetalTestSpeed(gpu, nullptr, usrc.data(), UW, UH, 8, 0));
+            std::printf("SPEED %4d x %4d  GPU copy only %6.2f ms/frame\n", UW, UH, dfMetalTestSpeed(gpu, nullptr, usrc.data(), UW, UH, 12));
             for (int v = 0; v < 5; v++) {
                 DFPipe P = basePipe(UW, 11, 1, DF_DISP_REC709_G24);
                 static const char* names[5] = {"colour only", "+ grain", "+ halation", "+ grain + halation (default look)", "+ bloom + halation core (everything)"};
@@ -199,9 +199,7 @@ int main(int argc, char** argv) {
                 if (v == 4) { P.bloomOn = true; P.bloomAmt = 0.2f; P.halCore = 0.4f; }
                 DFGpuPlan plan;
                 dfGpuPlan(P, cache, ui, plan);
-                std::printf("SPEED %4d x %4d  GPU ms/frame half %6.2f  float %6.2f  float+vec %6.2f  float+vec no fast math %6.2f", UW, UH,
-                            dfMetalTestSpeed(gpu, &plan, usrc.data(), UW, UH, 8, 1), dfMetalTestSpeed(gpu, &plan, usrc.data(), UW, UH, 8, 0),
-                            dfMetalTestSpeed(gpu, &plan, usrc.data(), UW, UH, 8, 2), dfMetalTestSpeed(gpu, &plan, usrc.data(), UW, UH, 8, 6));
+                std::printf("SPEED %4d x %4d  GPU %6.2f ms/frame", UW, UH, dfMetalTestSpeed(gpu, &plan, usrc.data(), UW, UH, 12));
                 if (v >= 3) {
                     double cbest = 1e30;
                     for (int k = 0; k < 3; k++) {

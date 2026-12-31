@@ -13,9 +13,11 @@ namespace MyHost {
   class MyImage : public OFX::Host::ImageEffect::Image {
   protected:
     std::vector<float> _data;
+    void* _gpu = nullptr;                       // Metal mode: the image is this GPU buffer (host_metal.h)
   public:
     explicit MyImage(MyClipInstance& clip, OfxTime t, bool isOutput);
-    const float* data() const { return _data.data(); }
+    virtual ~MyImage();
+    float* data();
   };
   class MyClipInstance : public OFX::Host::ImageEffect::ClipInstance {
   protected:
