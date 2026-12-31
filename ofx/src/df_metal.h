@@ -33,4 +33,5 @@ bool dfMetalCpuFallback(void* queue, void* srcBuffer, void* dstBuffer,
 void* dfMetalTestOpen();
 // gpuMs: time the GPU spent on the frame
 bool dfMetalTestRun(void* ctx, const DFGpuPlan& plan, const float* src, float* dst, int W, int H, double* gpuMs);
+double dfMetalTestSpeed(void* ctx, const DFGpuPlan* plan, const float* src, int W, int H, int frames, int cfg);
 void dfMetalTestClose(void* ctx);

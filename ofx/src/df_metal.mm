@@ -61,6 +61,7 @@ struct Meter {
     double get() { std::lock_guard<std::mutex> lk(m); return gpuMs; }
 };
 std::atomic<double> gLastMs{0.0};                // GPU time of the last finished frame (tests)
+int gCfg = 2;
 Meter& meter() { static Meter t; return t; }
 
 class DFMtlDevice {
@@ -70,9 +71,15 @@ public:
     id<MTLBuffer> dummy = nil;
     bool ok = false;
 
-    explicit DFMtlDevice(id<MTLDevice> d) : dev(d) {
+    int cfg;
+    DFMtlDevice(id<MTLDevice> d, int c) : dev(d), cfg(c) {
         @autoreleasepool {
             MTLCompileOptions* opt = [MTLCompileOptions new];      // (fast math, the default)
+            NSMutableDictionary* mac = [NSMutableDictionary new];
+            if (cfg & 1) mac[@"DFK_LUT_HALF"] = @"1";
+            if (cfg & 2) mac[@"DFK_VEC"] = @"1";
+            if (cfg & 4) opt.fastMathEnabled = NO;
+            opt.preprocessorMacros = mac;
             NSError* err = nil;
             id<MTLLibrary> lib = [dev newLibraryWithSource:[NSString stringWithUTF8String:kDFMetalSource] options:opt error:&err];
             if (!lib) {
@@ -169,8 +176,8 @@ DFMtlDevice* deviceFor(id<MTLDevice> dev) {
     static std::vector<std::unique_ptr<DFMtlDevice>> all;
     if (!dev) return nullptr;
     std::lock_guard<std::mutex> lk(m);
-    for (auto& d : all) if (d->dev == dev) return d->ok ? d.get() : nullptr;
-    all.emplace_back(new DFMtlDevice(dev));
+    for (auto& d : all) if (d->dev == dev && d->cfg == gCfg) return d->ok ? d.get() : nullptr;
+    all.emplace_back(new DFMtlDevice(dev, gCfg));
     return all.back()->ok ? all.back().get() : nullptr;
 }
 
@@ -192,7 +199,12 @@ bool encodeFrame(DFMtlDevice* D, const DFGpuPlan& plan, id<MTLCommandBuffer> cb,
         if (!plan.lut[k]) continue;
         const DFLut3D* L = plan.lut[k].get();
         const size_t n = L->d.size() / 3;
-        lut[k] = D->upload(L, plan.lut[k], n * 8, [&](void* to) {
+        if (!(D->cfg & 1)) lut[k] = D->upload(L, plan.lut[k], n * 16, [&](void* to) {
+            float* h = (float*)to;
+            const float* v = L->d.data();
+            for (size_t i = 0; i < n; i++, h += 4, v += 3) { h[0] = v[0]; h[1] = v[1]; h[2] = v[2]; h[3] = 0.0f; }
+        });
+        else lut[k] = D->upload(L, plan.lut[k], n * 8, [&](void* to) {
             uint16_t* h = (uint16_t*)to;
             const float* v = L->d.data();
             for (size_t i = 0; i < n; i++, h += 4, v += 3) { h[0] = toHalf(v[0]); h[1] = toHalf(v[1]); h[2] = toHalf(v[2]); h[3] = 0; }
@@ -416,6 +428,48 @@ bool dfMetalTestRun(void* ctx, const DFGpuPlan& plan, const float* src, float* d
         if (gpuMs) *gpuMs = gLastMs;
         std::memcpy(dst, d.contents, bytes);
         return true;
+    }
+}
+
+// throughput: 'frames' frames queued back to back (as in playback), ms per frame.  plan null: a kernel
+// that only copies the picture - the floor of this machine.  cfg: kernel build options under test
+double dfMetalTestSpeed(void* ctx, const DFGpuPlan* plan, const float* src, int W, int H, int frames, int cfg) {
+    @autoreleasepool {
+        DFMtlTest* t = (DFMtlTest*)ctx;
+        const size_t bytes = (size_t)W * H * 4 * sizeof(float);
+        id<MTLBuffer> s = [t->dev newBufferWithBytes:src length:bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> d = [t->dev newBufferWithLength:bytes options:MTLResourceStorageModePrivate];
+        id<MTLComputePipelineState> ps = nil;
+        if (!plan) {
+            NSError* err = nil;
+            id<MTLLibrary> lib = [t->dev newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal;\nkernel void c(device const float4* s [[buffer(0)]], device float4* d [[buffer(1)]], uint i [[thread_position_in_grid]]) { d[i] = s[i]; }" options:nil error:&err];
+            ps = [t->dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"c"] error:&err];
+            if (!ps) return -1.0;
+        }
+        const int keep = gCfg;
+        gCfg = cfg;
+        double best = 1e30;
+        for (int round = 0; round < 4; round++) {                       // (the first one warms up)
+            const auto t0 = std::chrono::steady_clock::now();
+            id<MTLCommandBuffer> last = nil;
+            for (int f = 0; f < frames; f++) {
+                if (plan) { if (!dfMetalRender(*plan, (__bridge void*)t->q, (__bridge void*)s, (__bridge void*)d, nullptr)) return -1.0; continue; }
+                id<MTLCommandBuffer> cb = [t->q commandBuffer];
+                id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+                [ce setComputePipelineState:ps];
+                [ce setBuffer:s offset:0 atIndex:0];
+                [ce setBuffer:d offset:0 atIndex:1];
+                [ce dispatchThreadgroups:MTLSizeMake((NSUInteger)W * H / 512, 1, 1) threadsPerThreadgroup:MTLSizeMake(512, 1, 1)];
+                [ce endEncoding];
+                [cb commit];
+            }
+            last = [t->q commandBuffer];
+            [last commit];
+            [last waitUntilCompleted];
+            if (round) best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / frames);
+        }
+        gCfg = keep;
+        return best;
     }
 }
 

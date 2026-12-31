@@ -85,6 +85,9 @@ struct DFPipe {
     bool legend = true; float zebraHi = 95.0f, zebraLo = 3.0f;
     bool inspectBeforeGrain = false;         // measuring views ignore the grain
     DFStage beforeOut;                       // split view 'before' output (default: the output stage)
+    bool residual = false;                   // source and output are the same kind of picture: result = source +
+                                             // (output with the effects - output without), so a pixel without
+                                             // effects keeps its exact value
     bool info = false;                       // the plug-in writes how the frame was rendered on the picture
     bool gpu = true;                         // the GPU (Metal) may render it when the host offers GPU images
 };
@@ -698,7 +701,8 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readSrc, 
         float3* src = rs.src.data();
         float3* dst = rs.dst.data();
         const float3* gr = graded ? graded.data() + (size_t)y * W : nullptr;
-        if (!gr || (view == DV_SPLIT && P.splitBeforeIsSource)) readRow(y, src);
+        const bool residual = P.residual && view == DV_FINAL && outL;
+        if (!gr || residual || (view == DV_SPLIT && P.splitBeforeIsSource)) readRow(y, src);
         if (needGrain) dfGrainRow(*plates, gs, W, y, P.grainChroma, P.seed, P.grainRough);
         const bool grainRow = needGrain;
         const float3* gn = needGrain ? gs.n.data() : nullptr;
@@ -734,7 +738,8 @@ void dfRender(const DFPipe& P, DFLutCache& cache, int W, int H, Read&& readSrc, 
                     t[x] = t[x] + gn[x] * (grainK * resp((l - DF_DI_MID) * (1.0f / DF_DI_STOP)));
                 }
             }
-            if (outL) for (int x = 0; x < W; x++) t[x] = out(t[x]);
+            if (residual) for (int x = 0; x < W; x++) t[x] = src[x] + (out(t[x]) - out(gr ? gr[x] : grade(src[x])));
+            else if (outL) for (int x = 0; x < W; x++) t[x] = out(t[x]);
             writeRow(y, dst);
             return;
         }

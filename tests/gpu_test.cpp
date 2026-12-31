@@ -101,6 +101,7 @@ static std::vector<Case> cases(int W) {
       P.bloomOn = true; P.bloomAmt = 0.2f;
       c.push_back({"energy source LUT (RapidGrade)", P}); }
     { DFPipe P = basePipe(W, 11, 1, DF_DISP_REC709_G24); P.halOn = false; P.grainOn = false; c.push_back({"colour only", P}); }
+    { DFPipe P = basePipe(W, 11, 1, DF_DISP_REC709_G24); P.residual = true; P.weaveX = 0.3f; P.weaveY = 0.2f; c.push_back({"residual (Texture) + weave", P}); }
     return c;
 }
 
@@ -187,9 +188,9 @@ int main(int argc, char** argv) {
         for (auto& sz : sizes) {
             const int UW = sz[0], UH = sz[1];
             const std::vector<float> usrc = makePicture(UW, UH);
-            std::vector<float> uout((size_t)UW * UH * 4);
             DFGpuImages ui = im;
             ui.W = UW; ui.H = UH; ui.srcRow = ui.dstRow = UW * 4; ui.dstW = UW; ui.dstH = UH; ui.winX1 = UW; ui.winY1 = UH;
+            std::printf("SPEED %4d x %4d  GPU copy only %6.2f ms/frame\n", UW, UH, dfMetalTestSpeed(gpu, nullptr, usrc.data(), UW, UH, 8, 0));
             for (int v = 0; v < 5; v++) {
                 DFPipe P = basePipe(UW, 11, 1, DF_DISP_REC709_G24);
                 static const char* names[5] = {"colour only", "+ grain", "+ halation", "+ grain + halation (default look)", "+ bloom + halation core (everything)"};
@@ -198,9 +199,9 @@ int main(int argc, char** argv) {
                 if (v == 4) { P.bloomOn = true; P.bloomAmt = 0.2f; P.halCore = 0.4f; }
                 DFGpuPlan plan;
                 dfGpuPlan(P, cache, ui, plan);
-                double gbest = 1e30;
-                for (int k = 0; k < 6; k++) { double g = 0; dfMetalTestRun(gpu, plan, usrc.data(), uout.data(), UW, UH, &g); if (g > 0) gbest = std::min(gbest, g); }
-                std::printf("SPEED %4d x %4d  GPU %6.2f ms/frame", UW, UH, gbest);
+                std::printf("SPEED %4d x %4d  GPU ms/frame half %6.2f  float %6.2f  float+vec %6.2f  float+vec no fast math %6.2f", UW, UH,
+                            dfMetalTestSpeed(gpu, &plan, usrc.data(), UW, UH, 8, 1), dfMetalTestSpeed(gpu, &plan, usrc.data(), UW, UH, 8, 0),
+                            dfMetalTestSpeed(gpu, &plan, usrc.data(), UW, UH, 8, 2), dfMetalTestSpeed(gpu, &plan, usrc.data(), UW, UH, 8, 6));
                 if (v >= 3) {
                     double cbest = 1e30;
                     for (int k = 0; k < 3; k++) {

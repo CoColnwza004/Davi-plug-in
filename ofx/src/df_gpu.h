@@ -91,6 +91,7 @@ inline bool dfGpuPlan(const DFPipe& P, DFLutCache& cache, const DFGpuImages& im,
         p.gamut = P.output.gamut;
         plan.enc = DFEncoder::tableFor(P.output.encode);
     }
+    p.residual = (P.residual && plan.lut[3]) ? 1 : 0;
     // halation / bloom
     const DFFxGeom geo = dfFxGeom(P, W);
     p.halOn = geo.hal ? 1 : 0; p.bloomOn = geo.bloom ? 1 : 0;

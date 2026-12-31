@@ -471,6 +471,9 @@ const char* groupLabel(Variant k, int g) {
 
 // DaviFilm Texture: graded display picture <-> scene light in DaVinci Intermediate, exact inverses
 // of each other (the neutral film curve per channel), so highlights glow like light, not like paint
+// white of the display curve: 4.5 stops over grey (a print's white), so halation and bloom are as strong
+// as in the All-in-One node, where they see the camera's light
+const float kTextureWhite = 4.5f;
 DFMat3 invert(const DFMat3& m) {
     const float3 a = df_mul(m, make_float3(1, 0, 0)), b = df_mul(m, make_float3(0, 1, 0)), c = df_mul(m, make_float3(0, 0, 1));
     auto cross = [](float3 p, float3 q) { return make_float3(p.y * q.z - p.z * q.y, p.z * q.x - p.x * q.z, p.x * q.y - p.y * q.x); };
@@ -479,12 +482,12 @@ DFMat3 invert(const DFMat3& m) {
     return df_m3(r0.x * d, r0.y * d, r0.z * d, r1.x * d, r1.y * d, r1.z * d, r2.x * d, r2.y * d, r2.z * d);
 }
 float3 displayToDI(float3 v, int disp, const DFMat3& toDwg) {
-    auto f = [&](float x) { return df_tone_inverse(df_display_decode(df_clamp(x, 0.0f, 1.0f), disp), DF_TONE_C, DF_TONE_MID, DF_TONE_TOE, DF_TONE_WHITE); };
+    auto f = [&](float x) { return df_tone_inverse(df_display_decode(df_clamp(x, 0.0f, 1.0f), disp), DF_TONE_C, DF_TONE_MID, DF_TONE_TOE, kTextureWhite); };
     return df_di_encode3(df_mul(toDwg, make_float3(f(v.x), f(v.y), f(v.z))));
 }
 float3 diToDisplayLinear(float3 di, const DFMat3& toDisplay) {
     const float3 l = df_mul(toDisplay, df_di_decode3(di));
-    auto f = [](float x) { return x <= 0.0f ? x : df_tone_apply(x, DF_TONE_C, DF_TONE_MID, DF_TONE_TOE, DF_TONE_WHITE); };
+    auto f = [](float x) { return x <= 0.0f ? x : df_tone_apply(x, DF_TONE_C, DF_TONE_MID, DF_TONE_TOE, kTextureWhite); };
     return make_float3(f(l.x), f(l.y), f(l.z));
 }
 
@@ -716,7 +719,8 @@ public:
         P.cardGrainScale = f(BOOST) * 0.5f;
         P.view = view; P.split = f(SPLIT); P.boost = f(BOOST);
         P.gpu = on(GPU_ON);
-        P.splitBeforeIsSource = false;
+        P.residual = texture;
+        P.splitBeforeIsSource = texture;
         P.legend = on(LEGEND); P.zebraHi = f(ZEBRA_HI); P.zebraLo = f(ZEBRA_LO);
         P.inspectBeforeGrain = true;
         renderPipe(args, P);
