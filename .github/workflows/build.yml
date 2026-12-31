@@ -72,10 +72,6 @@ jobs:
         run: build/bench/engine_bench 10
       - name: GPU render path (Metal on the runner's GPU vs the CPU engine)
         run: build/bench/gpu_test
-      - name: TEMP speed of v1.4.2 measured the same way
-        run: |
-          git fetch -q --depth 1 origin 88f030012fbfa56d85876d30b24a9121a3014c26 && git worktree add -q old 88f030012fbfa56d85876d30b24a9121a3014c26
-          bash tests/tmp_old_speed.sh
       - name: Tool tests on Apple Silicon (OFX test host)
         env:
           OFX_TEST_HOST: ${{ github.workspace }}/build/testhost/ofxtesthost

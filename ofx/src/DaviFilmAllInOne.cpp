@@ -482,7 +482,11 @@ DFMat3 invert(const DFMat3& m) {
     return df_m3(r0.x * d, r0.y * d, r0.z * d, r1.x * d, r1.y * d, r1.z * d, r2.x * d, r2.y * d, r2.z * d);
 }
 float3 displayToDI(float3 v, int disp, const DFMat3& toDwg) {
-    auto f = [&](float x) { return df_tone_inverse(df_display_decode(df_clamp(x, 0.0f, 1.0f), disp), DF_TONE_C, DF_TONE_MID, DF_TONE_TOE, kTextureWhite); };
+    auto inv = [&](float x) { return df_tone_inverse(df_display_decode(x, disp), DF_TONE_C, DF_TONE_MID, DF_TONE_TOE, kTextureWhite); };
+    // smooth past black and white: a picture is full of pixels at exactly 0 and 1, and a corner in
+    // the curve there would sit inside a LUT cell (wrong light for every clipped highlight)
+    const float w = inv(1.0f), slope = std::log(w / inv(0.98f)) / 0.02f;
+    auto f = [&](float x) { return x < 0.0f ? -inv(-x) : (x > 1.0f ? w * std::exp((x - 1.0f) * slope) : inv(x)); };
     return df_di_encode3(df_mul(toDwg, make_float3(f(v.x), f(v.y), f(v.z))));
 }
 float3 diToDisplayLinear(float3 di, const DFMat3& toDisplay) {

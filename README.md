@@ -9,6 +9,15 @@
 | **DCTL** (`dctl/DaviFilm/`) | Resolve **Studio** | ทำงานบน GPU เร็วมาก, แก้โค้ดเองได้ |
 | **LUT .cube** (`luts/`) | ทุกเวอร์ชัน / ทุกโปรแกรม | เบาที่สุด (แต่ LUT ใส่ halation/grain ไม่ได้) |
 
+### ⭐ เวอร์ชัน 1.5 — Mac: เบาลงอีกครึ่งหนึ่งบน GPU + แยกเป็นสองปลั๊กอินได้
+* **ลุคปกติ (ฟิล์ม + print + halation + grain) ที่ 4K: 19.4 → 10.1 ms/เฟรม**, เปิดทุกเอฟเฟกต์ 26.8 → 12.1 ms, HD ~3 ms
+  (GPU ของเครื่อง Mac ใน CI ซึ่งช้ากว่า M4; แค่ก๊อปภาพ 4K เฉย ๆ บนเครื่องนั้นก็ 5.8 ms แล้ว) และไม่ใช้หน่วยความจำก้อน ~100 MB ต่อเฟรม 4K อีกต่อไป
+* **ใหม่ DaviFilm Color** (สี + ฟิล์ม + print ไม่มีเอฟเฟกต์เชิงพื้นที่ เบาที่สุด) และ **DaviFilm Texture** (halation + bloom + grain ใส่ต่อจากเกรดไหนก็ได้
+  ปิดระหว่างตัดต่อได้) — All-in-One ยังอยู่ครบเหมือนเดิม
+* **ใหม่ View → Performance Info**: บอกบนภาพว่าใช้ GPU หรือ CPU, DaviFilm ใช้กี่ ms และเล่นได้จริงกี่ fps → รู้ทันทีว่าใครเป็นตัวถ่วง
+* **โหนดแยก 01–06 และ 10** รันบน GPU แล้วด้วย (เดิมบังคับให้ Resolve copy ภาพไปกลับ CPU)
+* LUT cache จำได้ 60 ชุด (เดิม 40) เล่นข้ามคลิปหลายลุคไม่ต้องสร้างใหม่ · ขอบภาพของ halation/bloom เท่ากันทั้ง CPU และ GPU
+
 ### ⭐ เวอร์ชัน 1.4.2 — Mac: ประมวลผลบน GPU (Metal) เล่นลื่นแม้ใส่ปลั๊กอินอื่นด้วย
 * **บน Mac (Apple Silicon M1–M4 / Intel)** DaVinci Resolve ส่งภาพให้ DaviFilm บน GPU โดยตรง: ไม่ต้อง copy ภาพจาก GPU → CPU → GPU
   ทุกเฟรม และไม่แย่ง CPU กับปลั๊กอินตัวอื่นอีกต่อไป — งานต่อพิกเซล (เกรด, halation, bloom, ฟิล์ม, เกรน, print, จอ) รันบน GPU ทั้งหมด
@@ -77,7 +86,7 @@
 * แก้บั๊ก: False Color Stops ในส่วนมืดมากเพี้ยนไปราว 1 stop, Halation Threshold ที่ตั้งสูงกลับให้ halation มากขึ้นเมื่อเจอแสงจ้ามาก
 
 ใน Effects ของ Resolve จะเห็น 2 หมวด
-* **DaviFilm** → `DaviFilm All-in-One` และ `DaviFilm RapidGrade`
+* **DaviFilm** → `DaviFilm All-in-One`, `DaviFilm Color`, `DaviFilm Texture` และ `DaviFilm RapidGrade`
 * **DaviFilm Nodes** → โหนดแยก 01–09, Grain, Halation (สำหรับคนที่อยากต่อ PowerGrade ทีละโหนด)
 
 และมี **PowerGrade** (ชุด node สำเร็จ) ที่แปลงภาพ **Log → สีปกติ** พร้อม node แยกหน้าที่:
@@ -223,9 +232,8 @@ Clean Neutral · DV-250D Daylight · DV-500T Tungsten Cine · DV-400 Portrait ·
 ## ข้อจำกัดที่ควรรู้
 * **DCTL ไม่มีตัวนับเฟรม** → grain ใน DCTL จะนิ่ง ถ้าต้องการ grain เคลื่อนไหวให้ keyframe ค่า *Grain Seed* หรือใช้เวอร์ชัน **OFX** (เคลื่อนไหวเองอัตโนมัติ, ปิดได้ที่ *Animate Grain*)
 * DCTL ใช้การสุ่มตัวอย่างแบบ spiral สำหรับ halation (เร็วบน GPU) ส่วน OFX ใช้ gaussian blur จริง ผลใกล้เคียงกันมาก (ทดสอบแล้วต่างเฉลี่ย < 0.1%)
-* OFX ประมวลผลด้วย **CPU** ทุกคอร์ บนเครื่องทดสอบ 4 คอร์ All-in-One ใช้ราว 0.1 วินาที/เฟรม HD และ 0.4–0.5 วินาที/เฟรม 4K
-  (Mac รุ่น M ที่มีหลายคอร์จะเร็วกว่านี้) ถ้าไทม์ไลน์ 4K ยังเล่นไม่ลื่น ให้ใช้ Render Cache หรือ Timeline Proxy ([เคล็ดลับ](docs/ALL_IN_ONE.md#เคล็ดลับให้เล่นลื่น))
-  ส่วนบน Resolve Studio ไฟล์ DCTL ทำงานบน GPU
+* OFX ใช้ **GPU (Metal) บน Mac** และ **CPU ทุกคอร์บน Windows / Linux** (เครื่องทดสอบ 4 คอร์: HD ~55 ms/เฟรม, 4K ~260 ms/เฟรม)
+  ถ้าเล่นไม่ลื่นให้ดู [เคล็ดลับ](docs/ALL_IN_ONE.md#เคล็ดลับให้เล่นลื่น)
 * OFX สร้าง grain จาก grain plate ที่เตรียมไว้ล่วงหน้า (เร็ว) ส่วน DCTL สุ่มใหม่ทุกพิกเซล ทั้งสองแบบมีความแรงและขนาดเกรนเท่ากัน แต่ลายสุ่มไม่ซ้ำกัน
 * LUT ใส่ halation / bloom / grain ไม่ได้ (เป็นเอฟเฟกต์เชิงพื้นที่)
 * Inspector (node 09) และ View ต่าง ๆ เป็นเครื่องมือดูภาพ — **ปิดหรือเปลี่ยนเป็น Final ก่อน render**

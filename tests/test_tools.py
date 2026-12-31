@@ -16,6 +16,7 @@ env: OFX_TEST_HOST=.../ofxtesthost  OFX_PLUGIN_PATH=dir containing DaviFilm.ofx.
 usage: test_tools.py [--quick]      (--quick skips the parameter sweep and the speed test)
 """
 import hashlib, os, re, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -604,19 +605,19 @@ if not QUICK:
     section("E  Robustness: every parameter at min / max, every menu entry, odd frame sizes")
     small = save("small", logc3(ti.to_dwg(ti.scene(240, 135))))
     plist = ids
-    for pid in plist:
-        bad = []
-        n = 0
-        for (name, t, dflt, lo, hi, nopt) in params(pid):
-            vals = list(range(nopt)) if t == "choice" else ([0, 1] if t == "bool" else [lo, hi])
-            for val in vals:
-                n += 1
-                try:
-                    o = ofx(pid, small, **{name: val})
-                    if not np.isfinite(o).all() or np.abs(o).max() > 1e4: bad.append(f"{name}={val}")
-                except RuntimeError as ex:
-                    bad.append(f"{name}={val} ({ex})")
-        check(not bad, f"{pid}: {n} settings render finite" + ("" if not bad else f"  BAD: {bad[:6]}"))
+    def setting(job):                                # -> problem found, or None
+        pid, name, val = job
+        try:
+            o = ofx(pid, small, **{name: val})
+            return None if np.isfinite(o).all() and np.abs(o).max() <= 1e4 else f"{name}={val}"
+        except RuntimeError as ex:
+            return f"{name}={val} ({ex})"
+    with ThreadPoolExecutor(os.cpu_count() or 4) as pool:   # (each render is its own process)
+        for pid in plist:
+            jobs = [(pid, name, val) for (name, t, dflt, lo, hi, nopt) in params(pid)
+                    for val in (range(nopt) if t == "choice" else ([0, 1] if t == "bool" else [lo, hi]))]
+            bad = [r for r in pool.map(setting, jobs) if r]
+            check(not bad, f"{pid}: {len(jobs)} settings render finite" + ("" if not bad else f"  BAD: {bad[:6]}"))
     for w_, h_ in ((1, 1), (7, 3), (333, 77), (2, 600)):
         img = np.random.default_rng(1).uniform(0.05, 0.9, (h_, w_, 3)).astype(np.float32)
         p = save(f"size{w_}x{h_}", img)
